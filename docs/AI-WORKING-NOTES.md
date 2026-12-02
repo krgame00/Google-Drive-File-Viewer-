@@ -1974,5 +1974,20 @@
   - `py tests/test_patch_alive_sync.py` -> 1/1 PASS
   - `node --test tests/*.cjs` -> **257/257 PASS (0 fail, 50 test files, duration ~23.5s)**
 
+### #95 อัปเดตลิงก์คลังเดือน 9 ทั้ง 18 โพสต์ไปยังโฟลเดอร์ใหม่ใน Google Drive — 2026-12-02
+
+- **สถานะ:** `VERIFIED WORKING` (ทดสอบผ่านครบ 257/257 เทส, 0 fail, บน Node.js v26.12.1)
+- **รายละเอียดการอัปเดต:**
+  1. นำเข้า `c:\Users\PC\Downloads\collections_data.js` แทนที่ `collections-data.js` (คงโครงสร้างเดิมครบ 335 รายการ)
+  2. อัปเดตลิงก์เดือน 9 ทั้ง 18 โพสต์ไปยังโฟลเดอร์ Google Drive ใหม่ (`dead: false`, คง `prev_id` เดิม, ระบุ `children_count`), โดยคงสถานะ `dead: true` สำหรับโพสต์ #22 — 3.9.69
+  3. อัปเดต `COLL_CHECKED_AT` เป็น `30 พ.ย. 69 (23:00 น.)`
+  4. รัน `node tools/collection_data.js extract` เพื่อซิงก์ข้อมูลไปยัง `collections_merged.json` ให้ตรงกันทั้งสองฝั่ง
+  5. Bump เวอร์ชัน `collections-data.js?v=20261202-r1` ใน `index.html`
+- **หลักฐานการทดสอบ (Verification Evidence):**
+  - `node --check collections-data.js` -> **PASS (0 syntax error)**
+  - `node tools/collection_data.js check` -> สองฝั่งตรงกันครบ (335 รายการ)
+  - `py tests/test_patch_alive_sync.py` -> 1/1 PASS
+  - `node --test tests/*.cjs` -> **257/257 PASS (0 fail, 50 test files, duration ~24.0s)**
+
 
 
