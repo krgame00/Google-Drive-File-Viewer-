@@ -6,6 +6,7 @@
 //   - audioCanPlay (canPlayType probe for AC-3 / E-AC-3)
 //   - readMp4CodecInfo (MP4 box inspector: moov, trak, mdia, minf, stbl, stsd, avcC)
 
+(function () {
 function createVideoCodecImpl(app) {
   'use strict';
   app = app || {};
@@ -135,3 +136,4 @@ if (typeof window !== 'undefined') {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = codecApi;
 }
+})();

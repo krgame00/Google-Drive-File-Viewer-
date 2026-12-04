@@ -103,3 +103,18 @@ test('all index.html scripts execute sequentially in a single shared browser con
   assert.equal(typeof context.window.GDVVideo, 'object', 'window.GDVVideo must be an object');
   assert.equal(typeof context.window.GDVVideo.open, 'function', 'window.GDVVideo.open must be a function');
 });
+
+test('every classic-script app module in index.html (except collections-data.js) is IIFE-isolated', () => {
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const scriptRegex = /<script\s+src="([^"]+)"/g;
+  const iifeStart = /^(?:\s*(?:\/\*[\s\S]*?\*\/|\/\/[^\r\n]*))*\s*\(function\s*\(/;
+  let match;
+  while ((match = scriptRegex.exec(indexHtml)) !== null) {
+    const src = match[1];
+    if (src.startsWith('http://') || src.startsWith('https://')) continue;
+    const scriptFile = src.split('?')[0];
+    if (scriptFile === 'collections-data.js') continue;
+    const code = fs.readFileSync(path.join(__dirname, '..', scriptFile), 'utf8');
+    assert.match(code, iifeStart, `${scriptFile} must be wrapped in an IIFE to prevent global lexical collisions`);
+  }
+});

@@ -1989,5 +1989,26 @@
   - `py tests/test_patch_alive_sync.py` -> 1/1 PASS
   - `node --test tests/*.cjs` -> **257/257 PASS (0 fail, 50 test files, duration ~24.0s)**
 
+### #96 ปรับปรุงความแข็งแรงสถาปัตยกรรม (IIFE Isolation, XSS Hardening, Indentation-Resilient Tests, Health Gate) — 2026-12-05
+
+- **สถานะ:** `VERIFIED WORKING` (ทดสอบผ่านครบ 259/259 เทส, 0 fail, บน Node.js v26.12.1)
+- **รายละเอียดการปรับปรุง:**
+  1. **ปิดช่องโหว่ Global Scope Collision ถาวร (IIFE Isolation):**
+     - ห่อหุ้ม 6 โมดูลที่เหลือด้วย IIFE `(function () { ... })();` ครบทั้งหมด (`video-codec.js`, `video-seek-preview.js`, `video-trace.js`, `video-library.js`, `video-preview-layout.js`, `video-player.js`)
+     - เพิ่ม regression test ใน `tests/browser-global-collision.cjs` บังคับให้ classic-script app module ทุกตัวใน `index.html` (ยกเว้น `collections-data.js`) ต้องห่อด้วย IIFE
+  2. **ป้องกัน XSS ใน `innerHTML` และแก้ Tooltip Double-Escaping:**
+     - เพิ่ม `sanitizeThumbUrl` (อนุญาตเฉพาะ `https?://` และ `data:image/` พร้อม escape attribute characters) และ `safeDriveId` (อนุญาตเฉพาะ `[\w-]`) ใน `video-library.js` และ `app-core.js`
+     - แก้ไข `.title` property ของ `cwHero` และ `cwShelf` ใน `video-library.js` ไม่ให้ double-escape HTML entities
+     - เพิ่มชุดทดสอบ `tests/security-xss.cjs` ยืนยันการกัน `javascript:` URL, ID injection ใน inline `onerror`, และ tooltip escaping
+  3. **ลดความเปราะบางของชุดทดสอบ Source-Slicing:**
+     - ปรับ `tests/helpers/source-functions.cjs` และ `tests/media-lifecycle.cjs` ให้จับคู่ indentation แบบยืดหยุ่นแทนการฮาร์ดโค้ด 6 ช่องว่าง และเพิ่ม 6 โมดูลวิดีโอใหม่ใน `SOURCE_FILES`
+  4. **เพิ่ม Unified Pre-Release Health Gate (`tools/health_check.js`):**
+     - ตรวจ `node --check` ครบทุกไฟล์ root `.js`/`.mjs`, ตรวจซิงก์ `collections-data.js` ↔ `collections_merged.json`, และตรวจแท็ก `<script>` ใน `index.html` (`defer`, `?v=YYYYMMDD-rN`, IIFE) ในคำสั่งเดียว
+     - อัปเดต `README.md` และ bump `?v=` ของ 7 ไฟล์ที่แก้ไขใน `index.html`
+- **หลักฐานการทดสอบ (Verification Evidence):**
+  - `node tools/health_check.js` -> **PASS** (16/16 syntax check, 335 collection sync, 14/14 local scripts defer + ?v= + IIFE)
+  - `py tests/test_patch_alive_sync.py` -> 1/1 PASS
+  - `node --test tests/*.cjs` -> **259/259 PASS (0 fail, 51 test files, duration ~23.9s)**
+
 
 

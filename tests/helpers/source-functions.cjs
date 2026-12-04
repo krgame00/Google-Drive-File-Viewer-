@@ -11,6 +11,12 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..', '..');
 const SOURCE_FILES = [
   'drive-explorer.js',
+  'video-runners.js',
+  'video-codec.js',
+  'video-seek-preview.js',
+  'video-trace.js',
+  'video-library.js',
+  'video-preview-layout.js',
   'video-player.js',
   'collection-viewer.js',
   'collections-data.js',
@@ -31,30 +37,40 @@ function readSource(name) {
   return fs.readFileSync(fullPath, 'utf8');
 }
 
+function findFunctionDeclaration(name, source) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp('(?:^|\\r?\\n)([ \\t]*)(?:async[ \\t]+)?function[ \\t]+' + escaped + '[ \\t]*\\(');
+  const match = re.exec(source);
+  if (!match) return null;
+  const lineStart = match[0].startsWith('\r\n') ? match.index + 2 : (match[0].startsWith('\n') ? match.index + 1 : match.index);
+  return { start: lineStart, indent: match[1] };
+}
+
 /**
  * Extract a single function from the explicitly provided owning module.
- * This remains a compatibility seam for functions that are not standalone
- * CommonJS APIs yet; it intentionally has no implicit whole-app fallback.
+ * Resilient to indentation level (matches the opening declaration's indent).
  */
 function sliceFunction(name, source) {
   if (typeof source !== 'string') {
     throw new TypeError('sliceFunction requires the source text of one owning file');
   }
-  const start = source.indexOf('      function ' + name + '(');
-  if (start < 0) {
+  const decl = findFunctionDeclaration(name, source);
+  if (!decl) {
     throw new Error('function ' + name + ' not found in the provided source file');
   }
-  const end = source.indexOf('\n      }', start);
-  if (end < 0) {
+  const closeRe = new RegExp('\\r?\\n' + decl.indent.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\}', 'g');
+  closeRe.lastIndex = decl.start;
+  const closeMatch = closeRe.exec(source);
+  if (!closeMatch) {
     throw new Error('function ' + name + ' has no closing brace in the provided source file');
   }
-  return source.slice(start, end + 8);
+  return source.slice(decl.start, closeMatch.index + closeMatch[0].length);
 }
 
 function fileDeclaring(name) {
   for (const file of SOURCE_FILES) {
     const source = readSource(file);
-    if (source.includes('      function ' + name + '(')) return file;
+    if (findFunctionDeclaration(name, source)) return file;
   }
   return null;
 }

@@ -1383,8 +1383,8 @@
             try { return localStorage.getItem("gdv_thumb_" + item.id); } catch (_) { return null; }
           })();
           const thumbUrl = cachedThumb || ("https://drive.google.com/thumbnail?id=" + encodeURIComponent(item.id) + "&sz=w320");
-          const safeThumbUrl = (thumbUrl || "").replace(/"/g, '&quot;');
-          const safeId = (item.id || "").replace(/['"\\]/g, "");
+          const safeThumbUrl = (/^(?:https?:\/\/|data:image\/)/i.test(String(thumbUrl || "").trim()) ? String(thumbUrl).trim() : "").replace(/[<>&"']/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" }[c]));
+          const safeId = String(item.id || "").replace(/[^\w-]/g, "");
 
           open.innerHTML = `
             <div class="resume-thumb-box ${isVid ? 'is-video' : 'is-img'}${cachedThumb ? ' has-thumb' : ''}" aria-hidden="true">

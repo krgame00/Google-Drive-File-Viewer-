@@ -11,6 +11,7 @@
 //   - toggleVideoTrace
 //   - renderVideoTrace
 
+(function () {
 function createVideoTraceImpl(deps) {
   'use strict';
   deps = deps || {};
@@ -230,3 +231,4 @@ if (typeof window !== 'undefined') {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = traceApi;
 }
+})();

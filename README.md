@@ -53,6 +53,7 @@ py -m http.server 8000
 ต้องมี Node.js:
 
 ```powershell
+node tools/health_check.js
 node --test tests/*.cjs
 node tools/collection_data.js check
 node --check video-cache.js

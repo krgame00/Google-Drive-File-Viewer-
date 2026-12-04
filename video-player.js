@@ -33,6 +33,7 @@
 // The center returns the player API; the boot wrapper publishes it on
 // window.GDVVideoApi.video and window.GDVVideo and exports the factory for tests.
 
+(function () {
 // Runners and shared constants extracted to video-runners.js (Phase 1)
 const runners = (typeof window !== 'undefined' && window.GDVVideoRunners)
   || (typeof require === 'function' ? require('./video-runners.js') : null)
@@ -2121,4 +2122,5 @@ function createVideoCenter(app) {
   } else {
     video.internals.renderContinueWatching();
   }
+})();
 })();

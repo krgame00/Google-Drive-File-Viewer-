@@ -5,6 +5,7 @@
 // State lives in a single object (sp): idle -> hover -> seeking
 // Reuses the main player's video URL in a hidden <video> element to decode preview frames without extra bandwidth.
 
+(function () {
 function safeOn(el, evt, handler, opts) {
   if (el && typeof el.addEventListener === 'function') {
     try { el.addEventListener(evt, handler, opts); } catch (_) {}
@@ -270,3 +271,4 @@ if (typeof window !== 'undefined') {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = seekPreviewApi;
 }
+})();

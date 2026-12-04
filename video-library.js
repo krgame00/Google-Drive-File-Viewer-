@@ -11,6 +11,17 @@
 //   - renderCwHero
 //   - renderCwShelf
 
+(function () {
+function sanitizeThumbUrl(url) {
+  const s = String(url || "").trim();
+  if (!/^(?:https?:\/\/|data:image\/)/i.test(s)) return "";
+  return s.replace(/[<>&"']/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function safeDriveId(id) {
+  return String(id || "").replace(/[^\w-]/g, "");
+}
+
 function createVideoLibraryImpl(app, deps) {
   'use strict';
   app = app || {};
@@ -242,8 +253,8 @@ function createVideoLibraryImpl(app, deps) {
         try { return localStorage.getItem("gdv_thumb_" + item.id); } catch (_) { return null; }
       })();
       const thumbUrl = cachedThumb || ("https://drive.google.com/thumbnail?id=" + encodeURIComponent(item.id) + "&sz=w320");
-      const safeThumbUrl = (thumbUrl || "").replace(/"/g, '&quot;');
-      const safeId = (item.id || "").replace(/['"\\]/g, "");
+      const safeThumbUrl = sanitizeThumbUrl(thumbUrl);
+      const safeId = safeDriveId(item.id);
 
       button.innerHTML = `
         <div class="resume-thumb-box${cachedThumb ? ' has-thumb' : ''}" aria-hidden="true">
@@ -297,8 +308,8 @@ function createVideoLibraryImpl(app, deps) {
       try { return localStorage.getItem("gdv_thumb_" + first.id); } catch (_) { return null; }
     })();
     const thumbUrl = cachedThumb || ("https://drive.google.com/thumbnail?id=" + encodeURIComponent(first.id) + "&sz=w640");
-    const safeThumbUrl = (thumbUrl || "").replace(/"/g, '&quot;');
-    const safeId = (first.id || "").replace(/['"\\]/g, "");
+    const safeThumbUrl = sanitizeThumbUrl(thumbUrl);
+    const safeId = safeDriveId(first.id);
 
     hero.innerHTML = "";
     const thumbBox = doc.createElement("div");
@@ -316,7 +327,7 @@ function createVideoLibraryImpl(app, deps) {
     const titleEl = doc.createElement("span");
     titleEl.className = "cw-hero-title";
     titleEl.textContent = first.name || "วิดีโอ";
-    titleEl.title = safeName;
+    titleEl.title = first.name || "วิดีโอ";
     const meta = doc.createElement("span");
     meta.className = "cw-hero-meta";
     meta.textContent = "ดูต่อที่ " + minutes + ":" + seconds + " · ความคืบหน้า " + progressPercent + "%";
@@ -377,11 +388,11 @@ function createVideoLibraryImpl(app, deps) {
         if (typeof app.mediaThumbs !== "undefined" && app.mediaThumbs && app.mediaThumbs[item.id]) return app.mediaThumbs[item.id];
         try { return localStorage.getItem("gdv_thumb_" + item.id); } catch (_) { return null; }
       })();
-      const thumbUrl = (cachedThumb || "https://drive.google.com/thumbnail?id=" + encodeURIComponent(item.id) + "&sz=w480").replace(/"/g, "&quot;");
+      const thumbUrl = sanitizeThumbUrl(cachedThumb || "https://drive.google.com/thumbnail?id=" + encodeURIComponent(item.id) + "&sz=w480");
       const card = doc.createElement("button");
       card.type = "button";
       card.className = "cw-shelf-card";
-      card.title = safeName;
+      card.title = item.name || "วิดีโอ";
       card.innerHTML =
         '<img class="cw-shelf-img' + (cachedThumb ? " loaded" : "") + '" src="' + thumbUrl + '" alt="" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'" onload="this.classList.add(\'loaded\')" />' +
         '<span class="cw-shelf-progress"><i style="width:' + progressPercent + '%"></i></span>' +
@@ -434,3 +445,4 @@ if (typeof window !== 'undefined') {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = libraryApi;
 }
+})();

@@ -15,6 +15,7 @@
 //   - togglePreviewAspect
 //   - applyNativeVideoAspect
 
+(function () {
 function createVideoPreviewLayoutImpl(app, deps) {
   'use strict';
   app = app || {};
@@ -340,3 +341,4 @@ if (typeof window !== 'undefined') {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = layoutApi;
 }
+})();
