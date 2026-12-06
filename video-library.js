@@ -107,6 +107,9 @@ function createVideoLibraryImpl(app, deps) {
     return watched;
   }
 
+  let warmObserver = null;
+  let warmCount = 0;
+
   function attachWatchedButtons() {
     if (typeof app.accessToken !== 'undefined' && app.accessToken) {
       const prep = getPrepareStreamWorker();
@@ -114,33 +117,54 @@ function createVideoLibraryImpl(app, deps) {
         try { prep(); } catch (_) {}
       }
     }
-    const watched = new Set(loadWatchedVideos());
-    let warmCount = 0;
-    const maxWarm = 4;
-    const warmFn = getWarmVideoStream();
-    const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting && warmCount < maxWarm && entry.target && entry.target.dataset && entry.target.dataset.id) {
-          warmCount++;
-          if (typeof warmFn === 'function') warmFn(entry.target.dataset.id);
-          try { observer.unobserve(entry.target); } catch (_) {}
-        }
-      });
-    }, { rootMargin: '100px' }) : null;
-
     const doc = getDocument();
     const fw = app.filesWrap || (doc && doc.getElementById ? doc.getElementById('filesWrap') : null);
     if (!fw || typeof fw.querySelectorAll !== 'function') return;
 
-    fw.querySelectorAll('.file-card[data-kind="video"]').forEach(card => {
+    const allCards = Array.from(fw.querySelectorAll('.file-card[data-kind="video"]'));
+    const hasExisting = allCards.some(c => c && c.dataset && c.dataset.watchedBound === "1");
+    if (!hasExisting) {
+      warmCount = 0;
+      if (warmObserver) {
+        try { warmObserver.disconnect(); } catch (_) {}
+        warmObserver = null;
+      }
+    }
+
+    const cards = allCards.filter(c => !(c && c.dataset && c.dataset.watchedBound === "1"));
+    if (!cards.length) return;
+
+    const watched = new Set(loadWatchedVideos());
+    const maxWarm = 4;
+    const warmFn = getWarmVideoStream();
+    if (!warmObserver && warmCount < maxWarm && typeof IntersectionObserver === 'function') {
+      warmObserver = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting && warmCount < maxWarm && entry.target && entry.target.dataset && entry.target.dataset.id) {
+            warmCount++;
+            if (typeof warmFn === 'function') warmFn(entry.target.dataset.id);
+            if (warmObserver) {
+              try { warmObserver.unobserve(entry.target); } catch (_) {}
+              if (warmCount >= maxWarm) {
+                try { warmObserver.disconnect(); } catch (_) {}
+                warmObserver = null;
+              }
+            }
+          }
+        });
+      }, { rootMargin: '100px' });
+    }
+
+    cards.forEach(card => {
+      if (card && card.dataset) card.dataset.watchedBound = "1";
       if (card && typeof card.addEventListener === 'function' && card.dataset && card.dataset.id) {
         const warm = function () {
           if (typeof warmFn === 'function') warmFn(card.dataset.id);
         };
         card.addEventListener('touchstart', warm, { passive: true, once: true });
         card.addEventListener('pointerenter', warm, { passive: true, once: true });
-        if (observer && warmCount < maxWarm) {
-          try { observer.observe(card); } catch (_) {}
+        if (warmObserver && warmCount < maxWarm) {
+          try { warmObserver.observe(card); } catch (_) {}
         }
       }
       const button = doc.createElement("button");

@@ -198,6 +198,8 @@
 
       let allFiles = [];          // ไฟล์ทั้งหมดในโฟลเดอร์ปัจจุบัน (สำหรับค้นหา/สลับ media)
 
+      let visibleFiles = null;    // รายการไฟล์ที่ผ่านการกรอง/จัดเรียงปัจจุบัน (รองรับ progressive chunk rendering)
+
       let currentFolderId = null; // id โฟลเดอร์ที่กำลังแสดง
 
       let mediaThumbs = {};       // id → thumbnailLink (โหลดภาพย่อ CDN เร็วใน lightbox)
@@ -673,6 +675,14 @@
         const unknown=files.filter(f=>!f.size).length;
         const folder=navStack[navStack.length-1];
         if(!folder) return;
+        const explorerApi=window.GDVExplorerApi&&window.GDVExplorerApi.explorer;
+        const isVirtual=(explorerApi&&typeof explorerApi.isVirtualFolderId==='function')
+          ?explorerApi.isVirtualFolderId(folder.id)
+          :(typeof folder.id==='string'&&(folder.id==='__MY_DRIVE__'||folder.id==='__SHARED_WITH_ME__'||folder.id==='__RECENT__'||folder.id==='__STARRED__'||folder.id.indexOf('__SEARCH__:')===0));
+        if(isVirtual){
+          showToast('มุมมองนี้ไม่รองรับการดาวน์โหลดทั้งโฟลเดอร์เป็น ZIP กรุณาเปิดเข้าไปในโฟลเดอร์ย่อยก่อน');
+          return;
+        }
         if(confirm('ไฟล์ในโฟลเดอร์นี้ '+files.length+' ไฟล์ · ขนาดที่ทราบ '+formatSize(bytes)+'\nไม่รวมโฟลเดอร์ย่อย'+(unknown?' และมี '+unknown+' ไฟล์ที่ไม่ทราบขนาด':'')+'\nเปิด Google Drive แล้วเลือกดาวน์โหลดได้ ความคืบหน้าและการยกเลิกจัดการใน Google Drive/เบราว์เซอร์')) {
           window.open('https://drive.google.com/drive/folders/'+encodeURIComponent(folder.id),'_blank','noopener');
         }
@@ -2156,7 +2166,20 @@
       function currentHashId(...args) {
         const api = window.GDVExplorerApi && window.GDVExplorerApi.explorer;
         if (api && typeof api.currentHashId === "function") return api.currentHashId(...args);
-        const m = (location.hash || "").match(/^#\/f\/([a-zA-Z0-9_-]+)/);
+        const h = location.hash || "";
+        let rawSearch = null;
+        if (h.indexOf("#/f/__SEARCH__:") === 0) {
+          rawSearch = h.slice("#/f/__SEARCH__:".length);
+        } else if (h.indexOf("#/f/__SEARCH__%3A") === 0 || h.indexOf("#/f/__SEARCH__%3a") === 0) {
+          rawSearch = h.slice("#/f/__SEARCH__%3A".length);
+        }
+        if (rawSearch !== null) {
+          let decoded;
+          try { decoded = decodeURIComponent(rawSearch); } catch (_) { decoded = rawSearch; }
+          decoded = decoded.trim();
+          return decoded ? "__SEARCH__:" + decoded : null;
+        }
+        const m = h.match(/^#\/f\/([a-zA-Z0-9_-]+)/);
         return m ? m[1] : null;
       }
 
@@ -2188,9 +2211,13 @@
 
           try {
 
+            const encodedInitial = initialHashId.indexOf("__SEARCH__:") === 0
+              ? "__SEARCH__:" + encodeURIComponent(initialHashId.slice("__SEARCH__:".length))
+              : initialHashId;
+
             history.replaceState({ fid: null }, "", location.pathname + location.search);
 
-            history.pushState({ fid: initialHashId }, "", "#/f/" + initialHashId);
+            history.pushState({ fid: initialHashId }, "", "#/f/" + encodedInitial);
 
           } catch (_) {}
 
@@ -2364,6 +2391,8 @@
         set currentFolderId(value) { currentFolderId = value; },
         get allFiles() { return allFiles; },
         set allFiles(value) { allFiles = value; },
+        get visibleFiles() { return visibleFiles; },
+        set visibleFiles(value) { visibleFiles = value; },
         get mediaThumbs() { return mediaThumbs; },
         get Image() { return Image; },
         set mediaThumbs(value) { mediaThumbs = value; },
@@ -2426,6 +2455,7 @@
       Object.defineProperty(window.GDVLightboxApi, "media", { value: null, writable: true, configurable: true });
       Object.defineProperties(window.GDVLightboxApi, {
         allFiles: { get() { return allFiles; }, set(value) { allFiles = value; } },
+        visibleFiles: { get() { return visibleFiles; }, set(value) { visibleFiles = value; } },
         mediaThumbs: { get() { return mediaThumbs; }, set(value) { mediaThumbs = value; } },
         navStack: { get() { return navStack; }, set(value) { navStack = value; } },
         pdfInLightbox: { get() { return pdfInLightbox; }, set(value) { pdfInLightbox = value; } },

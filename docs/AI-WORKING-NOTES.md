@@ -2010,5 +2010,31 @@
   - `py tests/test_patch_alive_sync.py` -> 1/1 PASS
   - `node --test tests/*.cjs` -> **259/259 PASS (0 fail, 51 test files, duration ~23.9s)**
 
+### #97 ผสานชุดอัปเกรด Solid Explorer พร้อมแก้บั๊ก Critical/Important ครบทุกจุดและเพิ่ม PWA Manifest — 2026-12-06
+
+- **สถานะ:** `VERIFIED WORKING` (ผ่านการตรวจอิสระและทดสอบครบ 269/269 เทส, 0 fail)
+- **รายละเอียดการปรับปรุง:**
+  1. **Virtual Drive Roots, Global Search และแก้บั๊ก Critical Runtime (`drive-explorer.js`, `app-core.js`):**
+     - เพิ่มทางลัดโหมด Solid Explorer (`__MY_DRIVE__`, `__SHARED_WITH_ME__`, `__RECENT__`, `__STARRED__`) และค้นหาทั้ง Google Drive (`__SEARCH__:<query>`) พร้อม pagination (`nextPageToken`, `supportsAllDrives=true&includeItemsFromAllDrives=true`, progress counter)
+     - แก้ไขบั๊ก Critical ใน `listFolder()` ที่ตรวจ `auth.mode !== "oauth"` ให้เป็น `auth.mode !== "bearer"` ตรงตามค่าจริงจาก `authParams()` เพื่อให้ Virtual Drive Roots ใช้งานได้จริงหลังล็อกอิน
+     - แก้ไข deep-link `#/f/__SEARCH__:<query>` และการเข้ารหัส URL (`encodeURIComponent`/`decodeURIComponent`) ทั้งใน `app-core.js` และ `drive-explorer.js` รองรับ `:`, `#`, `%`, เว้นวรรค, ภาษาไทย และปฏิเสธคำค้นว่างโดยไม่ยิง API
+     - แก้ไข `renderNeedOAuthForDrive()` ให้กดล็อกอินแล้ว retry เปิดโฟลเดอร์เสมือนอัตโนมัติ พร้อมแก้ fallback ปุ่มจาก `#signInBtn` เป็น `#authBtn`
+     - กันการเรียก action เฉพาะ Drive ID บน Virtual Root (ซ่อนปุ่มโปรดบน breadcrumb เพื่อกันข้อมูลขยะใน `gdv_favorites`, กันลิงก์โฟลเดอร์เสียใน `#folderZipInfo`/`renderApiError`/`folderRecovery`, และซ่อนปุ่มตั้งปกโฟลเดอร์)
+  2. **Progressive Chunk Rendering, Idempotent Attach และ Media List >80 รายการ (`drive-explorer.js`, `video-library.js`, `media-lightbox.js`, `app-core.js`):**
+     - เรนเดอร์การ์ดไฟล์ทีละ 80 รายการ (`CHUNK_SIZE = 80`) ผ่าน `IntersectionObserver` + `#loadMoreBtn` และจำกัดการเขียน `gdv_thumb_*` ลง `localStorage` เมื่อ `files.length <= 120`
+     - ทำให้ `attachWatchedButtons()` (`video-library.js`) และ `attachPersonalButtons(incremental)` (`media-lightbox.js`) เป็น idempotent ไม่สร้างปุ่ม/listener/observer ซ้ำเมื่อเลื่อนโหลด chunk ถัดไป
+     - อัปเดต `mediaList(kind)` ให้อ่าน `visibleFiles` เมื่อมีไฟล์เกิน 80 รายการเพื่อให้ Lightbox และ Video auto-advance/playlist เล่นต่อได้ครบ พร้อม guard `filesWrap.offsetParent === null` และ `cards.length > 0` กันข้อมูลค้างรั่วข้ามหน้าเมื่อสลับไปแท็บ Collections
+     - แก้ไข progressive sort ไม่ให้เรนเดอร์ซ้ำตอนเปิดโฟลเดอร์, คงลำดับ sort หลังล้างฟิลเตอร์, คงลำดับล่าสุดของ `__RECENT__` (`viewedByMeTime desc`), จัดลำดับ flex ของ `.folder-loading-header` (`.folder-spinner` นำหน้า), และ disconnect `activeLoadMoreObserver` เมื่อจบหรือเข้า `listFolder()`/`goHome()`
+  3. **PWA Manifest, ไอคอน PNG และปรับปรุง UI/UX มือถือ (`manifest.webmanifest`, `gdfv-drive-logo-512.png`, `index.html`, `styles.css`):**
+     - เพิ่ม `manifest.webmanifest` (`id: "./"`, `start_url: "./index.html"`, `scope: "./"`, `display: "standalone"`) รองรับ GitHub Pages subpath พร้อมไอคอน PNG `gdfv-drive-logo-512.png` (`512x512`, `purpose: "any"`) และปรับ `favicon.svg` เป็น `purpose: "any"` (ไม่ใช้ `maskable` กับ SVG ไม่จัตุรัส)
+     - เพิ่ม `<link rel="apple-touch-icon" href="gdfv-drive-logo-512.png" />` และใช้ `apple-mobile-web-app-status-bar-style="black"` กันแถบสถานะ iOS ทับหัวเว็บ พร้อมอัปเดต `?v=` เฉพาะไฟล์ที่แก้ไข (`styles.css?v=20261206-r1`, `app-core.js?v=20261206-r12`, `video-library.js?v=20261206-r4`, `drive-explorer.js?v=20261206-r11`, `media-lightbox.js?v=20261206-r6`)
+     - ปรับสไตล์ `#driveShortcuts` และ `#globalDriveSearch` ใน `styles.css` (กรอบโค้งพร้อม `margin-bottom: 14px`, `font-family: inherit`, คง `:focus-visible`, breakpoint `680px` พร้อม `font-size: 16px` กัน iOS auto-zoom, `min-height: 40px`, และ `scrollbar-width: none`)
+  4. **ชุดทดสอบเชิงพฤติกรรมจริง (`tests/solid-explorer-mode.cjs`, `tests/ui-pstack-fixes.cjs`):**
+     - เพิ่มชุดทดสอบเชิงพฤติกรรมจริงใน `tests/solid-explorer-mode.cjs` ครอบคลุมทุกเคสหลักและ regression และเพิ่มการตรวจ PWA/CSS/mobile ใน `tests/ui-pstack-fixes.cjs` (ใช้ regex pattern กับ `collections-data.js?v=` ให้เข้ากับ daily bot)
+- **หลักฐานการทดสอบ (Verification Evidence):**
+  - `node tools/health_check.js` -> **PASS** (16/16 syntax check, 335 collection sync, 14/14 local scripts defer + ?v= + IIFE)
+  - `py tests/test_patch_alive_sync.py` -> **1/1 PASS**
+  - `node --test tests/*.cjs` -> **269/269 PASS (0 fail, 0 skipped, 52 test files)**
+
 
 

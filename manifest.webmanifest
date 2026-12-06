@@ -1,0 +1,25 @@
+{
+  "id": "./",
+  "name": "Google Drive File Viewer",
+  "short_name": "Drive Viewer",
+  "description": "สำรวจไฟล์ ดูรูป และสตรีมวิดีโอจาก Google Drive ได้ครบทุกไฟล์บนมือถือและคอมพิวเตอร์",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0c0d14",
+  "theme_color": "#0c0d14",
+  "icons": [
+    {
+      "src": "gdfv-drive-logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

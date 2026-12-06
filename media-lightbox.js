@@ -10,9 +10,33 @@
   with (appApi) {
       function mediaList(kind) {
 
-                const cards = filesWrap.querySelectorAll(".file-card");
-
                 const out = [];
+
+                if (filesWrap && filesWrap.offsetParent === null) return out;
+
+                const cards = filesWrap ? filesWrap.querySelectorAll(".file-card") : [];
+
+                if (typeof visibleFiles !== "undefined" && Array.isArray(visibleFiles) && cards.length > 0 && visibleFiles.length > cards.length) {
+
+                  visibleFiles.forEach(function (f) {
+
+                    if (!f || !f.id) return;
+
+                    const isVideo = !!(f.mimeType && f.mimeType.startsWith("video/"));
+
+                    const isImage = !!(f.mimeType && f.mimeType.startsWith("image/"));
+
+                    const isPdf = f.mimeType === "application/pdf" || /\.pdf$/i.test(f.name || "");
+
+                    if (kind === "image" && (isImage || isPdf)) out.push({ id: f.id, name: f.name, kind: isImage ? "image" : "pdf" });
+
+                    else if (kind === "video" && isVideo) out.push({ id: f.id, name: f.name });
+
+                  });
+
+                  return out;
+
+                }
 
                 cards.forEach(function (card) {
 
@@ -308,10 +332,22 @@
         return 'single';
       }
 
-      function attachPersonalButtons() {
+      function attachPersonalButtons(incremental) {
         const data = readPersonalData();
-        filesWrap.querySelectorAll(".personal-file-actions").forEach(el => el.remove());
+        const isIncremental = incremental === true;
+        if (!isIncremental) {
+          filesWrap.querySelectorAll(".personal-file-actions").forEach(el => el.remove());
+        }
+        const folderId = navStack.length ? navStack[navStack.length - 1].id : null;
+        const explorerApi = typeof window !== "undefined" && window.GDVExplorerApi && window.GDVExplorerApi.explorer;
+        const isVirtualFolder = !!folderId && (
+          (explorerApi && typeof explorerApi.isVirtualFolderId === "function")
+            ? explorerApi.isVirtualFolderId(folderId)
+            : (folderId === "__MY_DRIVE__" || folderId === "__SHARED_WITH_ME__" || folderId === "__RECENT__" || folderId === "__STARRED__" || (typeof folderId === "string" && folderId.indexOf("__SEARCH__:") === 0))
+        );
         filesWrap.querySelectorAll('.file-card[data-kind="video"], .file-card[data-kind="image"]').forEach(card => {
+          if (isIncremental && card.dataset && card.dataset.personalBound === "1") return;
+          if (card.dataset) card.dataset.personalBound = "1";
           const actions = document.createElement("div"); actions.className = "personal-file-actions";
           const later = document.createElement("button"); later.type = "button"; later.className = "watched-toggle";
           const saved = data.watchLater.some(x => x.id === card.dataset.id);
@@ -329,9 +365,8 @@
             })) { renderPersonalLibrary(); attachPersonalButtons(); }
           };
           actions.appendChild(later);
-          if (card.dataset.kind === "image") {
+          if (card.dataset.kind === "image" && folderId && !isVirtualFolder) {
             const cover = document.createElement("button"); cover.type = "button"; cover.className = "watched-toggle";
-            const folderId = navStack.length ? navStack[navStack.length - 1].id : null;
             const selected = data.covers.some(x => x.id === folderId && x.fileId === card.dataset.id);
             cover.textContent = selected ? "✓ ปกโฟลเดอร์นี้" : "ใช้เป็นปกโฟลเดอร์";
             cover.setAttribute("aria-pressed", String(selected));

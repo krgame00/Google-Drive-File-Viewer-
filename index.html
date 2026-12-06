@@ -11,6 +11,12 @@
   <title>Google Drive File Viewer</title>
 
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261030-r1" />
+  <link rel="apple-touch-icon" href="gdfv-drive-logo-512.png" />
+  <link rel="manifest" href="manifest.webmanifest?v=20261206-r1" />
+  <meta name="theme-color" content="#0c0d14" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
 
 
 
@@ -34,7 +40,7 @@
 
 
 
-  <link rel="stylesheet" href="styles.css?v=20261122-r1" />
+  <link rel="stylesheet" href="styles.css?v=20261206-r1" />
 
 </head>
 
@@ -391,6 +397,31 @@
 
     <div class="card" id="browserCard">
 
+      <div class="drive-shortcuts" id="driveShortcuts" aria-label="ทางลัดสำรวจ Google Drive">
+        <div class="drive-shortcuts-pills">
+          <button type="button" class="drive-shortcut-btn" data-drive-root="__MY_DRIVE__" title="เปิดไดรฟ์ของฉัน (My Drive)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span>My Drive</span>
+          </button>
+          <button type="button" class="drive-shortcut-btn" data-drive-root="__SHARED_WITH_ME__" title="ไฟล์และโฟลเดอร์ที่แชร์กับฉัน">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>แชร์กับฉัน</span>
+          </button>
+          <button type="button" class="drive-shortcut-btn" data-drive-root="__RECENT__" title="ไฟล์ที่เปิดหรือแก้ไขล่าสุด">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            <span>ล่าสุด</span>
+          </button>
+          <button type="button" class="drive-shortcut-btn" data-drive-root="__STARRED__" title="ไฟล์และโฟลเดอร์ที่ติดดาว">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span>ติดดาว</span>
+          </button>
+        </div>
+        <form class="drive-global-search" id="globalDriveSearchForm" role="search">
+          <input type="search" id="globalDriveSearch" placeholder="ค้นหาไฟล์ทั้ง Google Drive…" aria-label="ค้นหาไฟล์ทั้ง Google Drive" autocomplete="off" />
+          <button type="submit" class="btn-ghost btn-sm" id="globalDriveSearchBtn" title="ค้นหาทั้งไดรฟ์">ค้นหา</button>
+        </form>
+      </div>
+
       <div class="breadcrumb" id="breadcrumb"></div>
 
       <div class="files-wrap" id="filesWrap">
@@ -677,16 +708,16 @@
 
   <script src="video-cache.js?v=20261102-r1" defer></script>
   <script src="stream-protocol.js?v=20261104-r1" defer></script>
-  <script src="app-core.js?v=20261205-r11" defer></script>
+  <script src="app-core.js?v=20261206-r12" defer></script>
   <script src="video-runners.js?v=20261124-r2" defer></script>
   <script src="video-codec.js?v=20261205-r3" defer></script>
   <script src="video-seek-preview.js?v=20261205-r3" defer></script>
   <script src="video-trace.js?v=20261205-r3" defer></script>
-  <script src="video-library.js?v=20261205-r3" defer></script>
+  <script src="video-library.js?v=20261206-r4" defer></script>
   <script src="video-preview-layout.js?v=20261205-r3" defer></script>
   <script src="video-player.js?v=20261205-r9" defer></script>
-  <script src="drive-explorer.js?v=20261121-r10" defer></script>
-  <script src="media-lightbox.js?v=20261104-r5" defer></script>
+  <script src="drive-explorer.js?v=20261206-r11" defer></script>
+  <script src="media-lightbox.js?v=20261206-r6" defer></script>
   <script src="collections-data.js?v=20261206-r1" defer></script>
   <script src="collection-viewer.js?v=20261121-r7" defer></script>
 

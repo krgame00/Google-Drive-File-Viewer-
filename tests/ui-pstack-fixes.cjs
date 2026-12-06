@@ -54,7 +54,7 @@ test('styles.css renders vector SVG mask icons for #vidMinimize and #vidFullscre
 test('index.html loads Google Fonts non-blocking, defers all 8 app scripts, bumps ?v=, and wires player controls', () => {
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.match(html, /rel="preload"\s+as="style"\s+href="https:\/\/fonts\.googleapis\.com\/css2/);
-  assert.match(html, /href="styles\.css\?v=20261122-r1"/);
+  assert.match(html, /href="styles\.css\?v=20261206-r1"/);
   assert.match(html, /id="vidCount"/);
   assert.match(html, /id="vidSpeed"/);
   assert.match(html, /id="vidTagToggle"/);
@@ -174,4 +174,57 @@ test('drive-stream-sw.js boundedMediaRange uses BigInt for exact large byte offs
     'large byte offset above Number.MAX_SAFE_INTEGER must remain exact'
   );
   assert.equal(ctx.boundedMediaRange('bytes=0-63'), 'bytes=0-63');
+});
+
+test('manifest.webmanifest and index.html PWA tags ship valid PNG icons, GitHub Pages paths, and safe iOS status bar', () => {
+  const manifestPath = path.join(rootDir, 'manifest.webmanifest');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  assert.equal(manifest.id, './');
+  assert.equal(manifest.start_url, './index.html');
+  assert.equal(manifest.scope, './');
+  assert.equal(manifest.display, 'standalone');
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 2);
+
+  const pngIcon = manifest.icons.find((i) => i.src === 'gdfv-drive-logo-512.png');
+  assert.ok(pngIcon, 'manifest must declare raster PNG icon gdfv-drive-logo-512.png');
+  assert.equal(pngIcon.type, 'image/png');
+  assert.equal(pngIcon.sizes, '512x512');
+  assert.equal(pngIcon.purpose, 'any');
+  const pngPath = path.join(rootDir, pngIcon.src);
+  assert.equal(fs.existsSync(pngPath), true, 'gdfv-drive-logo-512.png must exist on disk');
+  const pngBuf = fs.readFileSync(pngPath);
+  assert.equal(pngBuf.readUInt32BE(16), 512, 'PNG width must be 512');
+  assert.equal(pngBuf.readUInt32BE(20), 512, 'PNG height must be 512');
+
+  const svgIcon = manifest.icons.find((i) => i.src === 'favicon.svg');
+  assert.ok(svgIcon, 'manifest should retain favicon.svg');
+  assert.equal(fs.existsSync(path.join(rootDir, svgIcon.src)), true);
+  assert.equal(String(svgIcon.purpose || '').includes('maskable'), false, 'non-square transparent favicon.svg must not claim maskable');
+
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  assert.match(html, /<link\s+rel="apple-touch-icon"\s+href="gdfv-drive-logo-512\.png"\s*\/>/);
+  assert.match(html, /<link\s+rel="manifest"\s+href="manifest\.webmanifest\?v=20261206-r1"\s*\/>/);
+  assert.match(html, /<meta\s+name="apple-mobile-web-app-status-bar-style"\s+content="black"\s*\/>/);
+  assert.equal(html.includes('content="black-translucent"'), false, 'avoid black-translucent overlap without body safe-area-inset-top');
+  assert.match(html, /src="app-core\.js\?v=20261206-r12"/);
+  assert.match(html, /src="video-library\.js\?v=20261206-r4"/);
+  assert.match(html, /src="drive-explorer\.js\?v=20261206-r11"/);
+  assert.match(html, /src="media-lightbox\.js\?v=20261206-r6"/);
+  assert.match(html, /src="collections-data\.js\?v=\d{8}-r\d+"/);
+});
+
+test('styles.css Solid Explorer shortcuts & search bar enforce framing, font-family, mobile 16px input, touch targets, and focus-visible', () => {
+  const css = fs.readFileSync(path.join(rootDir, 'styles.css'), 'utf8');
+  assert.match(css, /\.drive-shortcuts\s*\{[^}]*margin-bottom:\s*14px;[^}]*border:\s*1px solid var\(--border\);[^}]*border-radius:\s*var\(--radius-sm\);/s);
+  const inputRule = css.match(/\.drive-global-search\s+input\s*\{([^}]*)\}/);
+  assert.ok(inputRule, '.drive-global-search input rule must exist');
+  assert.match(inputRule[1], /font-family:\s*inherit;/, '#globalDriveSearch input must inherit Thai/UI font');
+  assert.equal(/outline:\s*none/.test(inputRule[1]), false, '.drive-global-search input must not strip :focus-visible outline');
+  assert.match(css, /\.drive-global-search\s+input:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\);/s);
+  const mobileBlock = css.match(/@media\s*\(max-width:\s*680px\)\s*\{[^@]*\.drive-shortcuts[\s\S]*$/);
+  assert.ok(mobileBlock, 'Solid Explorer mobile rules must use @media (max-width: 680px)');
+  assert.match(mobileBlock[0], /\.drive-shortcuts-pills\s*\{[^}]*scrollbar-width:\s*none;/s);
+  assert.match(mobileBlock[0], /\.drive-global-search\s+input\s*\{[^}]*min-height:\s*40px;[^}]*font-size:\s*16px;/s);
+  assert.match(mobileBlock[0], /\.drive-shortcut-btn\s*\{[^}]*min-height:\s*40px;/s);
+  assert.match(mobileBlock[0], /\.drive-global-search\s+button\s*\{[^}]*min-height:\s*40px;/s);
 });
