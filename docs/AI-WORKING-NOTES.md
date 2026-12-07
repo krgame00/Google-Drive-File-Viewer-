@@ -2036,5 +2036,22 @@
   - `py tests/test_patch_alive_sync.py` -> **1/1 PASS**
   - `node --test tests/*.cjs` -> **269/269 PASS (0 fail, 0 skipped, 52 test files)**
 
+### #98 ลงแพตช์ Hallmark Pro-App Redesign v2 พร้อมปรับ Manifest, dvh iframe และ WCAG AA Badges — 2026-12-07
+
+- **สถานะ:** `VERIFIED WORKING` (ทดสอบผ่านครบ 269/269 เทส, 0 fail, บน Node.js v26.12.1)
+- **เนื้องานที่ดำเนินการ:**
+  1. **ติดตั้งแพตช์ `gdfv_hallmark_redesign_v2.patch` บน `main` (`3105389`):**
+     - ปรับพาเลตต์หลักใน `styles.css` และ `<meta name="theme-color">` ใน `index.html` จาก Dark Indigo (`#0c0d14` / `#5e6ad2`) เป็น Neutral Charcoal (`#0d0e11` / `#14161a`) และ Cobalt Blue (`#2563eb`, contrast `#ffffff` บน `#2563eb` = `5.17:1`) พร้อมลบ `radial-gradient` สีม่วงบน `body`
+     - แทนที่อีโมจิปุ่ม Header (`🎲`, `🎬`, `⭐`) ด้วยไอคอน SVG stroke และรวม inline style เป็น `.header-pill-btn`
+     - เพิ่ม global `@media (prefers-reduced-motion: reduce)`, ใช้ `100dvh`/`92dvh` บน shell/rail/video, ถอด `translateY(-3px)` และ `backdrop-filter: blur(4px)` บนการ์ด, ปรับ badge ขนาด `0.7rem` และแยกสีประเภทไฟล์
+  2. **ปรับแก้เพิ่มเติม 3 จุดหลังตรวจแพตช์:**
+     - Bump เวอร์ชันเป็น `styles.css?v=20261207-r1` และ `manifest.webmanifest?v=20261207-r1` ใน `index.html`, พร้อมแก้ `tests/ui-pstack-fixes.cjs` ให้ใช้ regex `\d{8}-r\d+` ตรวจ `?v=` ของ `styles.css` และ `manifest.webmanifest`
+     - อัปเดต `background_color` และ `theme_color` ใน `manifest.webmanifest` เป็น `#0d0e11` ให้ตรงกับ `index.html`
+     - เพิ่ม `max-height: calc(92dvh - 46px)` ให้ `.video-box iframe` และปรับสี `.thumb-badge.folder` (`rgba(180, 83, 9, 0.94)` = `#b45309`, `5.02:1` on `#ffffff`) กับ `.thumb-badge.image` (`rgba(15, 118, 110, 0.94)` = `#0f766e`, `5.47:1` on `#ffffff`) ให้ผ่านเกณฑ์ WCAG AA (>= 4.5:1)
+- **หลักฐานการทดสอบ (Verification Evidence):**
+  - `node tools/health_check.js` -> **PASS** (16/16 syntax check, 335 collection sync, 14/14 local scripts defer + ?v= + IIFE)
+  - `py tests/test_patch_alive_sync.py` -> **1/1 PASS**
+  - `node --test tests/*.cjs` -> **269/269 PASS (0 fail, 0 skipped, 52 test files, duration ~26.0s)**
+
 
 

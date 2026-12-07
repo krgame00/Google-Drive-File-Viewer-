@@ -54,7 +54,7 @@ test('styles.css renders vector SVG mask icons for #vidMinimize and #vidFullscre
 test('index.html loads Google Fonts non-blocking, defers all 8 app scripts, bumps ?v=, and wires player controls', () => {
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.match(html, /rel="preload"\s+as="style"\s+href="https:\/\/fonts\.googleapis\.com\/css2/);
-  assert.match(html, /href="styles\.css\?v=20261206-r1"/);
+  assert.match(html, /href="styles\.css\?v=\d{8}-r\d+"/);
   assert.match(html, /id="vidCount"/);
   assert.match(html, /id="vidSpeed"/);
   assert.match(html, /id="vidTagToggle"/);
@@ -203,7 +203,7 @@ test('manifest.webmanifest and index.html PWA tags ship valid PNG icons, GitHub 
 
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.match(html, /<link\s+rel="apple-touch-icon"\s+href="gdfv-drive-logo-512\.png"\s*\/>/);
-  assert.match(html, /<link\s+rel="manifest"\s+href="manifest\.webmanifest\?v=20261206-r1"\s*\/>/);
+  assert.match(html, /<link\s+rel="manifest"\s+href="manifest\.webmanifest\?v=\d{8}-r\d+"\s*\/>/);
   assert.match(html, /<meta\s+name="apple-mobile-web-app-status-bar-style"\s+content="black"\s*\/>/);
   assert.equal(html.includes('content="black-translucent"'), false, 'avoid black-translucent overlap without body safe-area-inset-top');
   assert.match(html, /src="app-core\.js\?v=20261206-r12"/);

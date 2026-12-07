@@ -2,47 +2,47 @@
 
 
 
-    /* ===== Linear — Dark Void (full page) ===== */
+    /* ===== Hallmark Pro-App — Neutral Charcoal & Cobalt Blue ===== */
 
         :root {
 
           color-scheme: dark;
 
-          --bg: #0c0d14;
+          --bg: #0d0e11;
 
-          --bg-elevated: #0f1011;
+          --bg-elevated: #14161a;
 
           --rail-w: 196px;
 
-          --rail-bg: #12141f;
+          --rail-bg: #111317;
 
           /* แถบแท็บล่างมือถือ (phase 4) — --tabs-h ความสูงตัวแถบ, --tabs-chrome รวม safe area สำหรับยกเนื้อหา/แถบอื่น */
           --tabs-h: 58px;
-          --tabs-bg: #171a26;
+          --tabs-bg: #14161a;
           --tabs-chrome: calc(var(--tabs-h) + env(safe-area-inset-bottom, 0px));
 
-          --card: rgba(255,255,255,0.035);
+          --card: rgba(255,255,255,0.03);
 
           --card-hover: rgba(255,255,255,0.06);
 
-          --text: #f7f8f8;
+          --text: #f4f5f7;
 
           --text-strong: #ffffff;
 
-          --muted: #969ba5;
+          --muted: #9ca3af;
 
-          --muted-soft: #7a808d;
+          --muted-soft: #878e9b;
 
-          --accent: #5e6ad2;
+          --accent: #2563eb;
 
-          --accent-hover: #4e5ac0;
-          --accent-text: #8b97ff;
-          --surface-subtle: rgba(255,255,255,0.035);
-          --surface-subtle-hover: rgba(255,255,255,0.065);
+          --accent-hover: #1d4ed8;
+          --accent-text: #60a5fa;
+          --surface-subtle: rgba(255,255,255,0.03);
+          --surface-subtle-hover: rgba(255,255,255,0.06);
           --border-hover: rgba(255,255,255,0.18);
-          --badge-evt-bg: rgba(94,106,210,0.18);
-          --badge-evt-border: rgba(94,106,210,0.35);
-          --badge-evt-text: #a5adff;
+          --badge-evt-bg: rgba(37,99,235,0.16);
+          --badge-evt-border: rgba(59,130,246,0.34);
+          --badge-evt-text: #93c5fd;
           --badge-squirt-bg: rgba(56,189,248,0.14);
           --badge-squirt-border: rgba(56,189,248,0.28);
           --badge-squirt-text: #38bdf8;
@@ -50,9 +50,9 @@
           --badge-warn-border: rgba(245,158,11,0.3);
           --badge-warn-text: #fbbf24;
 
-          --accent-soft: rgba(94,106,210,0.12);
+          --accent-soft: rgba(37,99,235,0.14);
 
-          --accent-glow: rgba(94,106,210,0.25);
+          --accent-glow: rgba(37,99,235,0.28);
 
           --danger: #f87171;
 
@@ -98,36 +98,36 @@
 
           color-scheme: light;
 
-          --bg: #f5f6fa;
+          --bg: #f7f8fa;
 
           --bg-elevated: #ffffff;
 
           --rail-bg: #ffffff;
 
-          --tabs-bg: #f0f1f7;
+          --tabs-bg: #f3f4f6;
 
           --card: #ffffff;
 
-          --card-hover: #f0f1f7;
+          --card-hover: #f3f4f6;
 
-          --text: #1f2333;
+          --text: #181a1f;
 
-          --text-strong: #0b0d14;
+          --text-strong: #0b0d11;
 
-          --muted: #52576b;
+          --muted: #4b5563;
 
-          --muted-soft: #6e7488;
+          --muted-soft: #5c6370;
 
-          --accent: #4f46e5;
+          --accent: #2563eb;
 
-          --accent-hover: #4338ca;
-          --accent-text: #4338ca;
-          --surface-subtle: #f8f9fc;
-          --surface-subtle-hover: #eef0f7;
-          --border-hover: #b8bfd3;
-          --badge-evt-bg: rgba(79, 70, 229, 0.1);
-          --badge-evt-border: rgba(79, 70, 229, 0.28);
-          --badge-evt-text: #4338ca;
+          --accent-hover: #1d4ed8;
+          --accent-text: #1d4ed8;
+          --surface-subtle: #f9fafb;
+          --surface-subtle-hover: #f3f4f6;
+          --border-hover: #cbd5e1;
+          --badge-evt-bg: rgba(37, 99, 235, 0.1);
+          --badge-evt-border: rgba(37, 99, 235, 0.28);
+          --badge-evt-text: #1d4ed8;
           --badge-squirt-bg: rgba(2, 132, 199, 0.1);
           --badge-squirt-border: rgba(2, 132, 199, 0.28);
           --badge-squirt-text: #0369a1;
@@ -135,9 +135,9 @@
           --badge-warn-border: rgba(217, 119, 6, 0.28);
           --badge-warn-text: #b45309;
 
-          --accent-soft: rgba(79, 70, 229, 0.1);
+          --accent-soft: rgba(37, 99, 235, 0.1);
 
-          --accent-glow: rgba(79, 70, 229, 0.25);
+          --accent-glow: rgba(37, 99, 235, 0.22);
 
           --danger: #dc2626;
 
@@ -187,6 +187,7 @@
       line-height: 1.5;
 
       min-height: 100vh;
+      min-height: 100dvh;
 
       /* ระยะขอบหน้า — .page-shell/.page-main อ้างอิงตัวแปรนี้เพื่อให้ rail ชิดขอบจอทุก breakpoint */
       --shell-inset-top: 24px;
@@ -199,9 +200,7 @@
 
       -moz-osx-font-smoothing: grayscale;
 
-      background-image: radial-gradient(ellipse 80% 50% at 50% -20%, rgba(94,106,210,0.12), transparent 70%);
-
-      background-attachment: fixed;
+      /* Hallmark: flat neutral surface without AI radial-glow tint */
 
     }
 
@@ -215,7 +214,7 @@
 
     .page-shell {
 
-      display: flex; align-items: flex-start; min-height: 100vh;
+      display: flex; align-items: flex-start; min-height: 100vh; min-height: 100dvh;
 
       /* ดึงระยะขอบของ body กลับมาที่ .page-main เพื่อให้ rail ชิดขอบจอ แต่เมตริกเนื้อหาเดิมเท่าเดิม */
 
@@ -227,7 +226,7 @@
 
       position: sticky; top: 0;
 
-      flex: 0 0 var(--rail-w); width: var(--rail-w); height: 100vh;
+      flex: 0 0 var(--rail-w); width: var(--rail-w); height: 100vh; height: 100dvh;
 
       display: flex; flex-direction: column; gap: 4px;
 
@@ -354,7 +353,7 @@
 
     .top-search-input::placeholder { color: var(--muted); }
 
-    .top-search-kbd { margin-left: auto; flex: 0 0 auto; font-size: 10px; color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 1px 7px; line-height: 1.6; }
+    .top-search-kbd { margin-left: auto; flex: 0 0 auto; font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 1px 7px; line-height: 1.6; }
 
     @media (max-width: 560px) {
 
@@ -699,13 +698,11 @@
 
     .file-card:hover {
 
-      transform: translateY(-3px);
-
       background: var(--card-hover);
 
-      border-color: var(--accent);
+      border-color: var(--border-hover);
 
-      box-shadow: 0 8px 24px rgba(0,0,0,0.5), 0 0 0 1px var(--accent-glow);
+      box-shadow: var(--shadow-sm);
 
     }
 
@@ -747,22 +744,19 @@
 
       position: absolute; top: 8px; left: 8px;
 
-      font-size: 0.6rem; font-weight: 600; text-transform: uppercase;
+      font-size: 0.7rem; font-weight: 600; text-transform: uppercase;
 
-      letter-spacing: 0.04em; padding: 3px 8px; border-radius: 999px; color: #fff;
-
-      -webkit-backdrop-filter: blur(4px);
-      backdrop-filter: blur(4px);
+      letter-spacing: 0.03em; padding: 2px 7px; border-radius: 5px; color: #fff;
 
     }
 
-    .thumb-badge.video { background: rgba(99, 102, 241, 0.85); }
+    .thumb-badge.video { background: rgba(37, 99, 235, 0.92); }
 
-    .thumb-badge.folder { background: rgba(245, 158, 11, 0.85); }
+    .thumb-badge.folder { background: rgba(180, 83, 9, 0.94); }
 
-    .thumb-badge.image { background: rgba(99, 102, 241, 0.85); }
+    .thumb-badge.image { background: rgba(15, 118, 110, 0.94); }
 
-    .thumb-badge.file { background: rgba(82, 82, 91, 0.85); }
+    .thumb-badge.file { background: rgba(63, 63, 70, 0.92); }
 
     .squirt-badge {
       position: absolute; top: 8px; right: 8px;
@@ -1084,15 +1078,15 @@
 
           box-shadow: 0 12px 48px rgba(0,0,0,0.8), 0 0 0 1px rgba(255,255,255,0.1), var(--shadow-glow);
 
-          max-height: 92vh; display: flex; flex-direction: column;
+          max-height: 92vh; max-height: 92dvh; display: flex; flex-direction: column;
 
         }
 
         .video-box .ratio { aspect-ratio: 16 / 9; background: #000; position: relative; flex: 0 0 auto; max-height: 100%; }
 
-            .video-box video { width: 100%; height: 100%; display: block; background: #000; max-height: calc(92vh - 46px); object-fit: contain; }
+            .video-box video { width: 100%; height: 100%; display: block; background: #000; max-height: calc(92vh - 46px); max-height: calc(92dvh - 46px); object-fit: contain; }
 
-            .video-box iframe { width: 100%; height: 100%; border: 0; display: block; max-height: calc(92vh - 46px); }
+            .video-box iframe { width: 100%; height: 100%; border: 0; display: block; max-height: calc(92vh - 46px); max-height: calc(92dvh - 46px); }
 
 
 
@@ -1712,18 +1706,20 @@
       height: 48px;
       flex-shrink: 0;
       border-radius: 8px;
-      background: linear-gradient(135deg, rgba(239, 68, 68, 0.22), rgba(99, 102, 241, 0.32));
-      border: 1px solid rgba(255,255,255,0.08);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: center;
       overflow: hidden;
     }
     .resume-thumb-box.is-img {
-      background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(59, 130, 246, 0.32));
+      background: rgba(13, 148, 136, 0.14);
+      border-color: rgba(13, 148, 136, 0.32);
     }
     .resume-thumb-box.is-folder {
-      background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(234, 88, 12, 0.32));
+      background: rgba(217, 119, 6, 0.14);
+      border-color: rgba(217, 119, 6, 0.32);
     }
     .resume-thumb-img {
       position: absolute;
@@ -3497,34 +3493,49 @@ header p {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3'/%3E%3C/svg%3E");
 }
 
+/* ===== Header Action Buttons (Unified Pro-App Chrome) ===== */
+.header-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-sm);
+  padding: 7px 12px;
+  position: relative;
+}
+.header-pill-btn svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
 /* ===== Solid Explorer-style Drive Shortcuts & Progressive Load More ===== */
 .drive-shortcuts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: 10px;
+  padding: 8px 10px;
   margin-bottom: 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface-subtle);
+  background: var(--bg-elevated);
 }
 .drive-shortcuts-pills {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 .drive-shortcut-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 6px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
   font-size: .8rem;
   font-weight: 500;
   cursor: pointer;
@@ -3534,7 +3545,8 @@ header p {
 }
 .drive-shortcut-btn:hover {
   background: var(--card-hover);
-  border-color: var(--border-hover);
+  border-color: var(--border);
+  color: var(--text);
 }
 .drive-shortcut-btn.active {
   background: var(--accent-soft);
@@ -3552,7 +3564,7 @@ header p {
   flex: 1 1 auto;
   min-width: 0;
   padding: 6px 11px;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
@@ -3627,5 +3639,17 @@ header p {
   }
   .load-more-btn {
     min-height: 40px;
+  }
+}
+
+/* ===== Global Reduced Motion Support (Hallmark Floor) ===== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
