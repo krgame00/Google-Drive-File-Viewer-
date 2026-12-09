@@ -15,6 +15,34 @@
 - 7 พ.ย. 00:16 · `56eb1c14` · "สอบถามวิธี git push" · ⚠️ · ↳ "เล่นไม่ได้เลย มันหมุนนานมาก"
 <!-- session-index:auto:end -->
 
+## หมวดคุณภาพ/ขนาดวิดีโอจาก Drive จริง + ชิปกรองในคลัง — 2026-12-09
+
+### Status: `VERIFIED WORKING` — สแกน 75/75 รายการไม่ติด error, ชิปกรองทำงานบนหน้าจริง (34/28/48/58/4 ตรงกับข้อมูล), `node tools/collection_data.js check` ตรงกัน 335 รายการ
+
+- **ที่มา (คำขอผู้ใช้):** "จัดประเภทวิดีโอในไดรฟ์" → เลือกแนวทาง "เพิ่มหมวดคุณภาพ/ขนาด" ในระดับข้อมูลคลัง ไม่ย้ายไฟล์บน Drive (ย้ายไฟล์จริงพักไว้ เพราะ ID/ชื่อใน `drive_name` จะเพี้ยนและกู้ยาก)
+- **สคริปต์ใหม่ `scripts/checks/scan_media_metadata.py`:** อ่าน `collections_merged.json` (fallback ไป `collections-data.js`), ไล่ children ผ่าน Drive API v3 แบบ paginated (`pageSize=1000`) ถึง `--max-depth 4`, เก็บ `size`, `videoMediaMetadata(width,height,durationMillis)`, นับ video/photo/other, ตรวจจับแนวตั้ง (`height > width`), รวมความยาววิดีโอ; เขียน `reports/media_meta.json`
+  - API key อ่านจาก `--api-key` → `GDRIVE_API_KEY` → `GOOGLE_DRIVE_API_KEY` เท่านั้น (ไม่เขียนลงไฟล์)
+  - มี `--dry`, `--limit`, `--resume`, `--include-dead`, `--delay` (กัน rate limit)
+- **ผลสแกนจริง:** 75 รายการที่ยังไม่ตาย → **923 วิดีโอ, 847.16 GiB**; แยกได้ 4K/UHD 31, 1080p 25, ไม่มี metadata 19 (11 มีวิดีโอแต่ Drive ยังไม่ gen metadata, 8 เป็นไฟล์เดี่ยว/zip) — รายการ `dead` 260 รายการสแกนไม่ได้ (404) จึงไม่มีหมวดคุณภาพ
+- **`tools/tag_categories.py` ขยาย (ไม่แตะของเดิม):** เพิ่มหมวดท้าย `CATEGORY_ORDER` → `uh4k / hd1080 / hd720 / sd / vertical / long60m / short5m / photos_only / no_media` โดยอ่าน `reports/media_meta.json` ผ่าน `load_media_meta()` + `media_categories()`
+  - **หลักการสำคัญ:** หมวดใหม่ต่อท้ายลิสต์เสมอ → `category_primary` ไม่ขยับ (พิสูจน์แล้ว: กลุ่มหลักก่อน/หลังเหมือนกัน 183/130/10/9/2/1)
+  - fallback อ่านจากชื่อไฟล์เมื่อ Drive ไม่มี metadata: `resolution_from_names()` (`2160p/4k/1080p/720p`), `duration_from_names()` (`30นาที11วิ`, `1ชม.เต็ม`) → ได้ 4K +3, 1080p +3, ยาว 60 นาที+ +6
+  - `media_categories()` ข้ามรายการที่สแกนมี `errors` และรายการที่ไม่มีไฟล์ใน cache เลย (ไม่เดา)
+- **ข้อมูลที่เขียน:** `collections-data.js` 335 รายการ (62 รายการได้หมวดคุณภาพ) → `node tools/collection_data.js extract` ซิงก์ `collections_merged.json`; diff ก่อน extract ยืนยันว่าต่างกันเฉพาะฟิลด์ `category` ของ 62 รายการ ไม่มีฟิลด์อื่นเพี้ยน
+- **UI (`index.html` + `collection-viewer.js`):**
+  - เพิ่ม `<div id="collQualityChips" class="filter-chips">` ใต้แถวชิปวันที่
+  - `QUALITY_CHIPS` = ทุกคุณภาพ / 4K/UHD / 1080p / แนวตั้ง 9:16 / ยาว 60 นาที+ / คลิปสั้น ≤5 นาที; เก็บสถานะใน `localStorage["gdv_coll_quality"]`
+  - `collMatches()` เพิ่มเงื่อนไขกรอง → ใช้ร่วมกับปุ่มสุ่ม/ค้นหา/ชิปวันที่โดยอัตโนมัติ (ปุ่มสุ่มเรียก `collMatches` อยู่แล้ว)
+  - ชิปที่ยังไม่มีข้อมูลจริงถูกซ่อน (`qualCount()==0`) เพื่อไม่ให้กดแล้วว่าง; ซ่อนทั้งแถวเมื่อพับคลัง; "ล้างตัวกรอง" รีเซ็ตเป็น `all`
+  - **กับดักที่เจอระหว่างเทส (2 จุด):** (1) `tests/collection-search.cjs` eval `collMatches` แบบแยกฟังก์ชัน → ต้องเขียน `typeof activeQuality!=="undefined"` เหมือนที่โค้ดเดิมทำกับ `showSoloSquirt` ไม่งั้น ReferenceError (2) `tests/browser-global-collision.cjs` ใช้ DOM stub ที่ไม่มี `children` → `renderQualityChips()` เลิกอ่าน `qualWrap.children` เปลี่ยนเป็นนับ `shown` เอง (โค้ดจริงก็ตรงไปตรงมากว่า)
+- **buster:** `collections-data.js?v=20261209-r2`, `collection-viewer.js?v=20261209-r1`
+- **หลักฐานตรวจสอบ:**
+  - หน้าจริง (`http://localhost:8123/`): ชิปแสดง `ทุกคุณภาพ 335 / 4K/UHD 34 / 1080p 28 / แนวตั้ง 9:16 48 / ยาว 60 นาที+ 58 / คลิปสั้น ≤5 นาที 4`; กดแต่ละชิปแล้ว `แสดง N จาก 335 รายการ` ตรงกับตัวเลขบนชิปทุกตัว, ไม่มี console error
+  - `node --test` sweep ของ `tests/*.cjs` ผ่านครบ **57/57 PASS** (หลังแก้กับดักทั้ง 2 จุด); `node --check collection-viewer.js` ผ่าน; `node tools/collection_data.js check` → ตรงกัน (335 รายการ)
+  - `tests/collection-*.cjs`, `usability`, `security-xss` PASS หลังแก้ guard
+- **ค้าง/ข้อจำกัดที่จดไว้:** (1) 260 รายการลิงก์ตายยังไม่มีหมวดคุณภาพจนกว่าจะกู้ลิงก์ (2) 19 รายการไม่มี `videoMediaMetadata` จริง — 13 รายการยังไม่มีหมวดคุณภาพเลย (3) API key ยังฝังใน `scripts/checks/calc_sizes.py:6` และ repo เป็น public → ควร revoke/rotate แล้วย้ายไป env (สคริปต์ใหม่ไม่อ่านค่านั้นแล้ว) (4) **กับดักสำคัญ: `reports/*` ถูก gitignore** (`reports/media_meta.json` ถูก generate ใหม่เสมอ) → ถ้ารัน `tag_categories.py` ซ้ำโดยไม่มีไฟล์ cache หมวดคุณภาพจะหายทั้งชุด จึงใส่ guard ไว้: ถ้าไฟล์ cache ไม่มีแต่ข้อมูลเดิมมีหมวดคุณภาพอยู่ จะ **หยุดด้วย exit 3** ไม่เขียนทับ ต้องรัน `scan_media_metadata.py` ก่อน หรือส่ง `--allow-media-reset` ถ้าตั้งใจลบทิ้ง (5) ยังไม่ commit/push
+
+
 ## ชุดแพตช์ใหญ่: ล็อกอินถาวร Worker + UI v4 + quick-tag + security/perf (จาก session คู่ขนาน) — 2026-11-21
 
 ### Status: commit 669c7a6 push+deploy แล้ว (session คู่ขนาน commit เอง) — production เสิร์ฟ buster 20261121-r5 และบูตสะอาดยืนยันแล้ว — เหลือให้ผู้ใช้ตั้ง env บน Worker

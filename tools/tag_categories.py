@@ -19,6 +19,20 @@ Category vocabulary (ordered, first match sets `category_primary`):
   merge         dup_posts present       -> one Drive id seen in several source batches
   event0        event == 0              -> event number unknown, not event zero
 
+Media categories (appended last, so `category_primary` and UI sort are unaffected).
+They come from `reports/media_meta.json`, produced by
+`scripts/checks/scan_media_metadata.py`, and only apply when that id has a
+complete scan (no errors). Missing cache -> no media category at all.
+  uh4k           max_height >= 2000            -> 4K/UHD video present
+  hd1080         1000 <= max_height < 2000     -> 1080p class
+  hd720          700 <= max_height < 1000      -> 720p class
+  sd            0 < max_height < 700           -> SD class
+  vertical      any video taller than wide     -> 9:16 / portrait clips
+  long60m       total video >= 60 min          -> long-form
+  short5m       total video <= 5 min           -> short clips
+  photos_only   no video, has images           -> photo set
+  no_media      folder scanned but empty       -> nothing to play
+
 Two naming traps this vocabulary avoids:
 - `solo_squirt` does NOT mean squirt. It is the owner's "โพสต์เดี่ยว" marker
   (grey Solo badge). `squirting` is the real 💦 flag. Commits 5b5d3b4 (added)
@@ -49,6 +63,7 @@ import argparse
 import collections
 import json
 import pathlib
+import re
 import sys
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -58,15 +73,21 @@ if hasattr(sys.stderr, "reconfigure"):
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA = ROOT / "collections-data.js"
+MEDIA_META = ROOT / "reports" / "media_meta.json"
 
 # Order matters: `category_primary` is the first category that matched, and it
 # decides the sort group in the UI. Most specific / most actionable first.
 SQUIRT, SOLO, EVENT, SINGLE_FILE = "squirt", "solo", "event", "single_file"
 DEAD, APPROX, MEGA, MEGA_UNCHECKED = "dead", "approx", "mega", "mega_unchecked"
 OD, MF, MERGE, EVENT0 = "od", "mf", "merge", "event0"
+UH4K, HD1080, HD720, SD = "uh4k", "hd1080", "hd720", "sd"
+VERTICAL, LONG60M, SHORT5M = "vertical", "long60m", "short5m"
+PHOTOS_ONLY, NO_MEDIA = "photos_only", "no_media"
 
 CATEGORY_ORDER = [SQUIRT, SOLO, EVENT, EVENT0, SINGLE_FILE, DEAD, APPROX,
-                  MEGA, MEGA_UNCHECKED, OD, MF, MERGE]
+                  MEGA, MEGA_UNCHECKED, OD, MF, MERGE,
+                  UH4K, HD1080, HD720, SD, VERTICAL, LONG60M, SHORT5M,
+                  PHOTOS_ONLY, NO_MEDIA]
 
 CATEGORY_LABEL = {
     SQUIRT: "💦 Squirt",
@@ -81,7 +102,119 @@ CATEGORY_LABEL = {
     OD: "มีใน OneDrive",
     MF: "มีใน MediaFire",
     MERGE: "merge ทับ batch",
+    UH4K: "4K/UHD",
+    HD1080: "1080p",
+    HD720: "720p",
+    SD: "SD",
+    VERTICAL: "แนวตั้ง 9:16",
+    LONG60M: "ยาว 60 นาที+",
+    SHORT5M: "คลิปสั้น ≤5 นาที",
+    PHOTOS_ONLY: "ชุดภาพ",
+    NO_MEDIA: "ไม่มีไฟล์เล่น",
 }
+
+
+def load_media_meta(path: pathlib.Path = MEDIA_META) -> dict[str, dict]:
+    """อ่านผลสแกนขนาด/ความละเอียด; คืน {} ถ้ายังไม่มีไฟล์"""
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return payload.get("items", {}) or {}
+
+
+RE_4K_NAME = re.compile(r"(2160p|(?<![0-9])4k(?![0-9])|uhd)", re.I)
+RE_1080_NAME = re.compile(r"(1080p|1080i|1920x1080|(?<![0-9])fhd(?![0-9]))", re.I)
+RE_720_NAME = re.compile(r"(720p|1280x720)", re.I)
+RE_HOURS = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:ชม|ชั่วโมง|hours?|hrs?)", re.I)
+RE_MINUTES = re.compile(r"(\d+)\s*(?:นาที|mins?|minutes?)", re.I)
+RE_SECONDS = re.compile(r"(\d+)\s*(?:วิ|วินาที|secs?|seconds?)", re.I)
+
+
+def _num(text: str) -> float:
+    return float(text.replace(",", "."))
+
+
+def resolution_from_names(names: list[str]) -> int:
+    """เดาความสูงจากชื่อไฟล์ ตอนที่ Drive ยังไม่สร้าง videoMediaMetadata
+
+    ใช้เมื่อ `max_height == 0` เท่านั้น และคืน 0 ถ้าชื่อไม่ได้บอกอะไร
+    """
+    best = 0
+    for name in names:
+        if RE_4K_NAME.search(name):
+            best = max(best, 2160)
+        elif RE_1080_NAME.search(name):
+            best = max(best, 1080)
+        elif RE_720_NAME.search(name):
+            best = max(best, 720)
+    return best
+
+
+def duration_from_names(names: list[str]) -> float:
+    """ประมาณความยาวรวม (วินาที) จากชื่อไฟล์ เช่น `30นาที11วิ`, `1ชม.เต็ม`
+
+    ใช้เมื่อ `total_video_secs == 0`; เป็นผลบวกของค่าที่อ่านได้ต่อไฟล์
+    """
+    total = 0.0
+    for name in names:
+        secs = 0.0
+        h = RE_HOURS.search(name)
+        m = RE_MINUTES.search(name)
+        s = RE_SECONDS.search(name)
+        if h:
+            secs += _num(h.group(1)) * 3600.0
+        if m:
+            secs += _num(m.group(1)) * 60.0
+        if s and (h or m):
+            secs += _num(s.group(1))
+        total += secs
+    return total
+
+
+def media_categories(item_id: str, meta: dict[str, dict],
+                     extra_names: tuple[str, ...] = ()) -> list[str]:
+    """หมวดจากข้อมูลจริงของ Drive — ข้ามรายการที่สแกนไม่สมบูรณ์"""
+    stat = meta.get(item_id)
+    if not stat or stat.get("errors"):
+        return []
+    cats: list[str] = []
+    names = [str(v.get("name") or "") for v in stat.get("videos") or []]
+    names.extend(n for n in extra_names if n)
+
+    mh = int(stat.get("max_height") or 0)
+    if mh == 0:
+        mh = resolution_from_names(names)
+    if mh >= 2000:
+        cats.append(UH4K)
+    elif mh >= 1000:
+        cats.append(HD1080)
+    elif mh >= 700:
+        cats.append(HD720)
+    elif mh > 0:
+        cats.append(SD)
+
+    if int(stat.get("vertical_videos") or 0) > 0:
+        cats.append(VERTICAL)
+
+    secs = float(stat.get("total_video_secs") or 0)
+    if secs == 0:
+        secs = duration_from_names(names)
+    if secs >= 3600:
+        cats.append(LONG60M)
+    elif 0 < secs <= 300:
+        cats.append(SHORT5M)
+
+    videos = int(stat.get("video_count") or 0)
+    photos = int(stat.get("photo_count") or 0)
+    files = int(stat.get("file_count") or 0)
+    if videos == 0 and photos > 0:
+        cats.append(PHOTOS_ONLY)
+    if files == 0:
+        cats.append(NO_MEDIA)
+    return cats
 
 
 def load() -> tuple[str, list[dict]]:
@@ -96,7 +229,7 @@ def load() -> tuple[str, list[dict]]:
     return raw[: start + 1], json.loads(body)
 
 
-def tag(item: dict) -> list[str]:
+def tag(item: dict, media: dict[str, dict] | None = None) -> list[str]:
     cats: list[str] = []
 
     if item.get("squirting") is True:
@@ -130,6 +263,12 @@ def tag(item: dict) -> list[str]:
         cats.append(MF)
     if item.get("dup_posts"):
         cats.append(MERGE)
+
+    if media is not None:
+        cats.extend(media_categories(str(item.get("id") or ""), media,
+                                     (str(item.get("title") or ""),
+                                      str(item.get("drive_name") or ""))))
+
     return cats
 
 
@@ -137,9 +276,28 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry", action="store_true", help="report without writing")
     ap.add_argument("--sample", action="store_true", help="show an example per category")
+    ap.add_argument("--media-meta", default=str(MEDIA_META),
+                    help="path to reports/media_meta.json from scan_media_metadata.py")
+    ap.add_argument("--no-media", action="store_true",
+                    help="skip media categories (resolution/length) entirely")
+    ap.add_argument("--allow-media-reset", action="store_true",
+                    help="write even though the media cache is missing (drops quality categories)")
     args = ap.parse_args()
 
     prefix, items = load()
+    media = None if args.no_media else load_media_meta(pathlib.Path(args.media_meta))
+    media_keys = {UH4K, HD1080, HD720, SD, VERTICAL, LONG60M, SHORT5M,
+                  PHOTOS_ONLY, NO_MEDIA}
+    # Count BEFORE the loop rewrites `category`, otherwise the evidence is gone.
+    # reports/media_meta.json is gitignored (regenerated by scan_media_metadata.py),
+    # so re-tagging without the cache would silently strip every quality category.
+    stale_media = 0
+    if media is not None and not media:
+        stale_media = sum(1 for it in items if media_keys & set(it.get("category") or []))
+    if not args.no_media:
+        print(f"media_meta: {len(media)} ids from {args.media_meta}")
+        if not media:
+            print("  (ยังไม่มีไฟล์ — รัน scripts/checks/scan_media_metadata.py ก่อน)")
 
     counts: collections.Counter = collections.Counter()
     primary: collections.Counter = collections.Counter()
@@ -147,7 +305,7 @@ def main() -> int:
     samples: dict[str, dict] = {}
 
     for item in items:
-        cats = tag(item)
+        cats = tag(item, media)
         # assign last so the keys land at the end of the object, not mid-dict
         item["category"] = cats
         item["category_primary"] = cats[0] if cats else ""
@@ -181,6 +339,15 @@ def main() -> int:
     if args.dry:
         print("\nDRY RUN — no files written")
         return 0
+
+    # reports/media_meta.json is gitignored, so a re-tag without the cache would
+    # silently strip every quality category. Refuse that instead of losing data.
+    if stale_media and not args.allow_media_reset:
+        print(f"\nหยุดก่อนเขียน: collections-data.js มีหมวดคุณภาพอยู่แล้ว {stale_media} รายการ "
+              f"แต่ไม่พบ {args.media_meta}")
+        print("  รัน scripts/checks/scan_media_metadata.py ก่อน "
+              "(หรือ --allow-media-reset ถ้าตั้งใจลบหมวดคุณภาพทิ้ง)")
+        return 3
 
     # Match the toolchain's shape: one-line array, `const XBEP_COLLECTION = [...];`
     # prefix already ends with the opening `[`, so json.dumps output starts at `{`.

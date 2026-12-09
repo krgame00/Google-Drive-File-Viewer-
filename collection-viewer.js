@@ -10,6 +10,8 @@
 
   const chipsWrap = document.getElementById("collChips");
 
+  const qualWrap = document.getElementById("collQualityChips");
+
   const searchEl = document.getElementById("collSearch");
 
   const clearBtn = document.getElementById("collSearchClear");
@@ -50,6 +52,22 @@
   let activeDate = localStorage.getItem("gdv_coll_date") || "all";
 
   if(chipList.findIndex(function(c){return c.value===activeDate})<0) activeDate="all";
+
+  // ===== Quality chips — หมวดคุณภาพ/ความยาวที่ tools/tag_categories.py เขียนไว้ =====
+  // มาจากข้อมูลจริงของ Drive (reports/media_meta.json) ฉะนั้นรายการที่ยังไม่ถูกสแกน
+  // จะไม่มี category เหล่านี้ และจะไม่โผล่ในตัวกรองคุณภาพ
+  const QUALITY_CHIPS = [
+    {value:"all", label:"ทุกคุณภาพ"},
+    {value:"uh4k", label:"4K/UHD"},
+    {value:"hd1080", label:"1080p"},
+    {value:"vertical", label:"แนวตั้ง 9:16"},
+    {value:"long60m", label:"ยาว 60 นาที+"},
+    {value:"short5m", label:"คลิปสั้น ≤5 นาที"}
+  ];
+
+  let activeQuality = localStorage.getItem("gdv_coll_quality") || "all";
+
+  if(QUALITY_CHIPS.findIndex(function(c){return c.value===activeQuality})<0) activeQuality="all";
 
   let q = "";
   let sortMode = localStorage.getItem("gdv_coll_sort") || "newest";
@@ -257,6 +275,8 @@
     grid.style.display = collapsed ? "none" : "";
 
     if(chipsWrap) chipsWrap.style.display = collapsed ? "none" : "";
+
+    if(qualWrap) qualWrap.style.display = collapsed ? "none" : "";
     var toolbarEl=document.getElementById("collToolbar");
     var row2El=document.getElementById("collRow2");
     var onMobile=collMobileMql.matches;
@@ -273,6 +293,8 @@
     // แถวม้วนรายเดือน: จุดเรียกเดียว — ครอบทั้งตอนเปิดหน้าและทุกครั้งที่พับ/แสดงคลังสด ๆ
     // (ไม่ผูกกับ render() เพราะ render() ถูกเรียกทุกคีสตรอกและจะ rebuild แถวจน scroll หลุด)
     renderMonthShelves();
+
+    if(!collapsed) renderQualityChips();
 
   }
 
@@ -308,6 +330,36 @@
       more.addEventListener("click", function(){ chipsExpanded=!chipsExpanded; localStorage.setItem("gdv_coll_chips_exp", chipsExpanded?"1":"0"); renderChips(); });
       chipsWrap.appendChild(more);
     }
+  }
+
+  function qualCount(value){
+    if(value==="all") return XBEP_COLLECTION.length;
+    return XBEP_COLLECTION.filter(function(c){ return (c.category||[]).indexOf(value)!==-1; }).length;
+  }
+
+  function renderQualityChips(){
+    if(!qualWrap || collapsed) return;
+    qualWrap.innerHTML="";
+    var shown=0;
+    QUALITY_CHIPS.forEach(function(c){
+      var n=qualCount(c.value);
+      // ซ่อนหมวดที่ยังไม่มีข้อมูลจริงเลย เพื่อไม่ให้มีชิปที่กดแล้วว่างเปล่า
+      if(c.value!=="all" && !n) return;
+      var btn=document.createElement("button");
+      btn.type="button"; btn.className="filter-chip"+(activeQuality===c.value?" active":"");
+      btn.dataset.quality=c.value;
+      btn.innerHTML = '<span>'+c.label+'</span> <span style="opacity:.6">'+n+'</span>';
+      btn.addEventListener("click", function(){
+        activeQuality=c.value;
+        localStorage.setItem("gdv_coll_quality", activeQuality);
+        collPage=1; localStorage.setItem("gdv_coll_page","1");
+        renderQualityChips(); render();
+      });
+      qualWrap.appendChild(btn);
+      shown++;
+    });
+    // เหลือแต่ชิป "ทุกคุณภาพ" = ไม่มีข้อมูลคุณภาพจริงเลย → ซ่อนทั้งแถว
+    qualWrap.style.display = shown > 1 ? "" : "none";
   }
 
   // Status banner — dead + no-date summary
@@ -349,6 +401,7 @@
     var isNoDate = !c.dead && (!c.drive_name || c.drive_name==="มืด" || c.drive_name==="โฟลเดอร์ไม่มีชื่อ" || !/\d{1,2}\.\d{1,2}\.\d{2}/.test(c.drive_name||""));
     if(isNoDate && !showNoDate) return false;
     if((typeof showSoloSquirt !== "undefined" && showSoloSquirt) && !effSq(c)) return false;
+    if(typeof activeQuality!=="undefined" && activeQuality!=="all" && (c.category||[]).indexOf(activeQuality)===-1) return false;
     var byDate = activeDate==="all" || (c.date||"ไม่ระบุ")===activeDate;
     if(!byDate) return false;
     if(!q) return true;
@@ -584,13 +637,15 @@
 
     localStorage.setItem("gdv_coll_date","all"); 
 
+    activeQuality="all"; localStorage.setItem("gdv_coll_quality","all");
+
   // Missing days banner
 
   // Summary is calculated from the current collection above.
 
 
 
-  renderChips(); render();
+  renderChips(); renderQualityChips(); render();
 
     document.getElementById("collectionsCard").scrollIntoView({behavior:"smooth", block:"start"});
 
@@ -1029,6 +1084,6 @@
     }
   })();
 
-  renderChips(); render();
+  renderChips(); renderQualityChips(); render();
 
 })();
