@@ -122,19 +122,19 @@ if data_modified:
     tz_bkk = datetime.timezone(datetime.timedelta(hours=7))
     today_str = datetime.datetime.now(tz_bkk).strftime("%Y%m%d")
     index_text = INDEX_FILE.read_text(encoding="utf-8")
-    cb_match = re.search(r'collections-data\.js\?v=(\d{8})-r(\d+)', index_text)
+    cb_match = re.search(r'collections-(data|alive)\.js\?v=(\d{8})-r(\d+)', index_text)
     if cb_match:
-        cur_date, cur_rev = cb_match.group(1), int(cb_match.group(2))
+        kind, cur_date, cur_rev = cb_match.group(1), cb_match.group(2), int(cb_match.group(3))
         new_rev = (cur_rev + 1) if cur_date == today_str else 1
-        new_tag = f"collections-data.js?v={today_str}-r{new_rev}"
-        index_text = re.sub(r'collections-data\.js\?v=\d{8}-r\d+', new_tag, index_text)
+        new_tag = f"collections-{kind}.js?v={today_str}-r{new_rev}"
+        index_text = re.sub(r'collections-(?:data|alive)\.js\?v=\d{8}-r\d+', new_tag, index_text)
         INDEX_FILE.write_text(index_text, encoding="utf-8")
         print(f"Bumped cache buster: {new_tag}")
 
     if NO_PUSH:
         print("Dry run / --no-push requested. Skipping git commit & push.")
     else:
-        sh("git add collections-data.js reports/drive_alive_report.json collections_merged.json index.html")
+        sh("git add collections-data.js collections-alive.js collections-dead.js reports/drive_alive_report.json collections_merged.json index.html")
         msg = f"chore: daily Drive alive {alive}/{len(coll)} (dead {dead})"
         c = sh(f'git commit -m "{msg}"')
         print(c.stdout)

@@ -76,7 +76,7 @@ test('index.html loads Google Fonts non-blocking, defers all 8 app scripts, bump
     'video-player.js',
     'drive-explorer.js',
     'media-lightbox.js',
-    'collections-data.js',
+    'collections-alive.js',
     'collection-viewer.js',
   ]) {
     const re = new RegExp('<script[ \\t]+src="' + script.replace(/[.]/g, '[.]') + '[^"]*"[ \\t]+defer></script>');
@@ -210,7 +210,7 @@ test('manifest.webmanifest and index.html PWA tags ship valid PNG icons, GitHub 
   assert.match(html, /src="video-library\.js\?v=20261206-r4"/);
   assert.match(html, /src="drive-explorer\.js\?v=20261214-r1"/);
   assert.match(html, /src="media-lightbox\.js\?v=20261206-r6"/);
-  assert.match(html, /src="collections-data\.js\?v=\d{8}-r\d+"/);
+  assert.match(html, /src="collections-(?:data|alive)\.js\?v=\d{8}-r\d+"/);
 });
 
 test('styles.css Solid Explorer shortcuts & search bar enforce framing, font-family, mobile 16px input, touch targets, and focus-visible', () => {

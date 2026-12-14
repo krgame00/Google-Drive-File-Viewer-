@@ -371,10 +371,10 @@
     var alive=XBEP_COLLECTION.length-dead;
     var dismissed = localStorage.getItem("gdv_coll_banner_dismiss")==="1";
     if(dismissed){ el.style.display="none"; return; }
-    var totalCount = XBEP_COLLECTION.length;
+    var totalCount = (typeof COLL_TOTAL_COUNT === "number") ? COLL_TOTAL_COUNT : XBEP_COLLECTION.length;
     var driveOk = XBEP_COLLECTION.filter(c=>c.dead===false).length;
-    var driveDead = XBEP_COLLECTION.filter(c=>c.dead===true).length;
-    var driveUnknown = XBEP_COLLECTION.filter(c=>c.dead!==true && c.dead!==false).length;
+    var driveDead = (typeof COLL_DRIVE_DEAD_COUNT === "number") ? COLL_DRIVE_DEAD_COUNT : XBEP_COLLECTION.filter(c=>c.dead===true).length;
+    var driveUnknown = Math.max(0, totalCount - driveOk - driveDead);
     el.innerHTML = '<span class="coll-stat-chip">📦 ทั้งหมด <b>' + totalCount + '</b></span>' +
                    '<span class="coll-stat-chip is-avail">🟢 Drive พร้อม <b>' + driveOk + '</b></span>' +
                    (driveDead ? '<span class="coll-stat-chip is-dead">🔴 ย้าย/เสีย <b>' + driveDead + '</b></span>' : '') +
@@ -473,7 +473,8 @@
     filtered.sort(function(a,b){if(sortMode==="name") return (a.drive_name||a.title||"").localeCompare(b.drive_name||b.title||"","th",{numeric:true});if(sortMode==="quality"){var qd=qualityRank(b)-qualityRank(a);if(qd) return qd;}var ad=dateKey(a.date),bd=dateKey(b.date);if(!ad || !bd) return ad ? -1 : bd ? 1 : 0;return sortMode==="oldest" ? ad-bd : bd-ad;});
     grid.innerHTML="";
 
-    if(countEl) countEl.textContent = "แสดง "+filtered.length+" จาก "+XBEP_COLLECTION.length+" รายการ";
+    var totalDisplayCount = (typeof COLL_TOTAL_COUNT === "number") ? COLL_TOTAL_COUNT : XBEP_COLLECTION.length;
+    if(countEl) countEl.textContent = "แสดง "+filtered.length+" จาก "+totalDisplayCount+" รายการ";
 
     if(!filtered.length){ if(emptyEl) emptyEl.style.display=""; var emptyPagi=document.getElementById("collPagi"); if(emptyPagi) emptyPagi.innerHTML=""; return; } else { if(emptyEl) emptyEl.style.display="none"; }
 
@@ -620,7 +621,59 @@
   
   var showDeadEl=document.getElementById("collShowDead");
   var showNoDateEl=document.getElementById("collShowNoDate");
-  if(showDeadEl){ showDeadEl.checked=showDead; showDeadEl.addEventListener("change", function(){ showDead=showDeadEl.checked; localStorage.setItem("gdv_coll_showDead", showDead?"1":"0"); collPage=1; localStorage.setItem("gdv_coll_page","1"); render(); }); }
+  var deadChunkLoaded = (typeof COLL_DEAD_COUNT !== "number") || COLL_DEAD_COUNT <= 0;
+  var deadChunkLoading = null;
+  function mergeDeadItems(deadItems) {
+    if (!Array.isArray(deadItems) || !deadItems.length) return;
+    var seen = new Set(XBEP_COLLECTION.map(function(x){ return (x.id || "") + "::" + (x.title || ""); }));
+    var added = false;
+    deadItems.forEach(function(item){
+      var key = (item.id || "") + "::" + (item.title || "");
+      if (!seen.has(key)) {
+        seen.add(key);
+        XBEP_COLLECTION.push(item);
+        added = true;
+      }
+    });
+    if (added && typeof buildChips === "function") buildChips();
+  }
+  function ensureDeadLoaded() {
+    if (deadChunkLoaded) return Promise.resolve();
+    if (Array.isArray(window.XBEP_COLLECTION_DEAD)) {
+      mergeDeadItems(window.XBEP_COLLECTION_DEAD);
+      deadChunkLoaded = true;
+      return Promise.resolve();
+    }
+    if (deadChunkLoading) return deadChunkLoading;
+    deadChunkLoading = new Promise(function(resolve){
+      if (typeof document === "undefined" || !document.createElement || !document.head) {
+        deadChunkLoaded = true;
+        resolve();
+        return;
+      }
+      var ver = "";
+      try {
+        var aliveTag = document.querySelector('script[src*="collections-alive.js"]');
+        if (aliveTag && aliveTag.src && aliveTag.src.indexOf("?") >= 0) ver = aliveTag.src.slice(aliveTag.src.indexOf("?"));
+      } catch (_) {}
+      var s = document.createElement("script");
+      s.src = "collections-dead.js" + ver;
+      s.onload = function(){
+        mergeDeadItems(window.XBEP_COLLECTION_DEAD);
+        deadChunkLoaded = true;
+        deadChunkLoading = null;
+        resolve();
+      };
+      s.onerror = function(){
+        deadChunkLoading = null;
+        resolve();
+      };
+      document.head.appendChild(s);
+    });
+    return deadChunkLoading;
+  }
+  if(showDeadEl){ showDeadEl.checked=showDead; showDeadEl.addEventListener("change", function(){ showDead=showDeadEl.checked; localStorage.setItem("gdv_coll_showDead", showDead?"1":"0"); collPage=1; localStorage.setItem("gdv_coll_page","1"); if(showDead){ ensureDeadLoaded().then(function(){ render(); }); } else { render(); } }); }
+  if(showDead && !deadChunkLoaded){ ensureDeadLoaded().then(function(){ render(); }); }
   if(showNoDateEl){ showNoDateEl.checked=showNoDate; showNoDateEl.addEventListener("change", function(){ showNoDate=showNoDateEl.checked; localStorage.setItem("gdv_coll_showNoDate", showNoDate?"1":"0"); collPage=1; localStorage.setItem("gdv_coll_page","1"); render(); }); }
   var showSoloSquirtEl=document.getElementById("collSoloSquirt");
   if(showSoloSquirtEl){ showSoloSquirtEl.checked=showSoloSquirt; showSoloSquirtEl.addEventListener("change", function(){ showSoloSquirt=showSoloSquirtEl.checked; localStorage.setItem("gdv_coll_solo_squirt", showSoloSquirt?"1":"0"); collPage=1; localStorage.setItem("gdv_coll_page","1"); render(); }); }

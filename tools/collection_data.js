@@ -12,6 +12,8 @@ const path = require("path");
 
 const ROOT = path.join(__dirname, "..");
 const DATA_FILE = path.join(ROOT, "collections-data.js");
+const ALIVE_FILE = path.join(ROOT, "collections-alive.js");
+const DEAD_FILE = path.join(ROOT, "collections-dead.js");
 const JSON_FILE = path.join(ROOT, "collections_merged.json");
 const MARKER = "const XBEP_COLLECTION = ";
 
@@ -33,10 +35,42 @@ function readJsonSide() {
   return arr;
 }
 
+function isAnyAlive(c) {
+  return !c.dead || (!!c.mega_url && !c.mega_dead) || !!c.od_url || !!c.mf_url;
+}
+
+function writeSplitFiles(source, arr) {
+  const checkedMatch = source.match(/^const COLL_CHECKED_AT = [^;]+;/m);
+  const checkedLine = checkedMatch ? checkedMatch[0] + "\n" : "";
+  const aliveArr = arr.filter(isAnyAlive);
+  const deadArr = arr.filter(c => !isAnyAlive(c));
+  const driveDeadCount = arr.filter(c => c.dead === true).length;
+  const aliveContent =
+    "// Auto-generated from collections-data.js by tools/collection_data.js (do not edit directly)\n" +
+    checkedLine +
+    "const COLL_TOTAL_COUNT = " + arr.length + ";\n" +
+    "const COLL_DRIVE_DEAD_COUNT = " + driveDeadCount + ";\n" +
+    "const COLL_DEAD_COUNT = " + deadArr.length + ";\n" +
+    "const XBEP_COLLECTION = " + JSON.stringify(aliveArr) + ";\n";
+  const deadContent =
+    "// Auto-generated dead items (lazy-loaded when #collShowDead is enabled)\n" +
+    "window.XBEP_COLLECTION_DEAD = " + JSON.stringify(deadArr) + ";\n";
+  fs.writeFileSync(ALIVE_FILE, aliveContent, "utf8");
+  fs.writeFileSync(DEAD_FILE, deadContent, "utf8");
+  return { aliveCount: aliveArr.length, deadCount: deadArr.length };
+}
+
+function split() {
+  const { source, arr } = readDataSide();
+  const res = writeSplitFiles(source, arr);
+  console.log("split: collections-alive.js (" + res.aliveCount + ") + collections-dead.js (" + res.deadCount + ")");
+}
+
 function extract() {
-  const { arr } = readDataSide();
+  const { source, arr } = readDataSide();
   fs.writeFileSync(JSON_FILE, JSON.stringify(arr, null, 2) + "\n", "utf8");
-  console.log("extract: เขียน " + arr.length + " รายการ จาก collections-data.js -> collections_merged.json");
+  const res = writeSplitFiles(source, arr);
+  console.log("extract: เขียน " + arr.length + " รายการ จาก collections-data.js -> collections_merged.json + split (" + res.aliveCount + "/" + res.deadCount + ")");
 }
 
 function inject() {
@@ -53,7 +87,8 @@ function inject() {
     return;
   }
   fs.writeFileSync(DATA_FILE, next, "utf8");
-  console.log("inject: เขียน " + arr.length + " รายการ จาก collections_merged.json -> collections-data.js");
+  const res = writeSplitFiles(next, arr);
+  console.log("inject: เขียน " + arr.length + " รายการ จาก collections_merged.json -> collections-data.js + split (" + res.aliveCount + "/" + res.deadCount + ")");
 }
 
 function check() {
@@ -63,14 +98,30 @@ function check() {
     console.error("check: ข้อมูลใน collections-data.js กับ collections_merged.json ไม่ตรงกัน — รัน extract หรือ inject เพื่อซิงก์");
     process.exit(1);
   }
+  if (fs.existsSync(ALIVE_FILE) && fs.existsSync(DEAD_FILE)) {
+    const aliveSrc = fs.readFileSync(ALIVE_FILE, "utf8");
+    const deadSrc = fs.readFileSync(DEAD_FILE, "utf8");
+    const am = aliveSrc.match(/const XBEP_COLLECTION = (\[.*\]);/s);
+    const dm = deadSrc.match(/window\.XBEP_COLLECTION_DEAD = (\[.*\]);/s);
+    if (!am || !dm) {
+      console.error("check: รูปแบบ collections-alive.js หรือ collections-dead.js ไม่ถูกต้อง");
+      process.exit(1);
+    }
+    const splitTotal = JSON.parse(am[1]).length + JSON.parse(dm[1]).length;
+    if (splitTotal !== JSON.parse(a).length) {
+      console.error("check: split count (" + splitTotal + ") ไม่ตรงกับ collections-data.js (" + JSON.parse(a).length + ") — รัน node tools/collection_data.js split");
+      process.exit(1);
+    }
+  }
   console.log("check: สองฝั่งตรงกัน (" + JSON.parse(a).length + " รายการ)");
 }
 
 const cmd = process.argv[2];
 if (cmd === "extract") extract();
 else if (cmd === "inject") inject();
+else if (cmd === "split") split();
 else if (cmd === "check") check();
 else {
-  console.error("ใช้: node tools/collection_data.js extract|inject|check");
+  console.error("ใช้: node tools/collection_data.js extract|inject|split|check");
   process.exit(1);
 }

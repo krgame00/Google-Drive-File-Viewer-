@@ -55,7 +55,7 @@ while ((m = scriptTagRe.exec(indexHtml)) !== null) {
   if (!query || !/^v=\d{8}-r\d+$/.test(query)) {
     fail('index.html script missing valid ?v=YYYYMMDD-rN cache-buster: ' + rawSrc);
   }
-  if (file !== 'collections-data.js') {
+  if (file !== 'collections-data.js' && file !== 'collections-alive.js') {
     const code = fs.readFileSync(fullPath, 'utf8');
     if (!iifeStart.test(code)) {
       fail('Classic-script module not wrapped in IIFE: ' + file);

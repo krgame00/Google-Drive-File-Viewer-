@@ -113,7 +113,7 @@ test('every classic-script app module in index.html (except collections-data.js)
     const src = match[1];
     if (src.startsWith('http://') || src.startsWith('https://')) continue;
     const scriptFile = src.split('?')[0];
-    if (scriptFile === 'collections-data.js') continue;
+    if (scriptFile === 'collections-data.js' || scriptFile === 'collections-alive.js') continue;
     const code = fs.readFileSync(path.join(__dirname, '..', scriptFile), 'utf8');
     assert.match(code, iifeStart, `${scriptFile} must be wrapped in an IIFE to prevent global lexical collisions`);
   }

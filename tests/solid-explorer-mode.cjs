@@ -1073,3 +1073,21 @@ test('[Tracks 2/3/4] Folder total size + cache indicator, mobile breadcrumb auto
   assert.ok(collJs.includes('function qualityRank(item)'), 'collection-viewer.js defines qualityRank for quality sort');
   assert.ok(collJs.includes('sortMode==="quality"'), 'collection-viewer.js handles sortMode==="quality"');
 });
+
+test('[Collection Split] collections-alive.js + collections-dead.js partition collections-data.js cleanly and lazy-load on #collShowDead', () => {
+  const fullSrc = fs.readFileSync(path.join(rootDir, 'collections-data.js'), 'utf8');
+  const aliveSrc = fs.readFileSync(path.join(rootDir, 'collections-alive.js'), 'utf8');
+  const deadSrc = fs.readFileSync(path.join(rootDir, 'collections-dead.js'), 'utf8');
+  const collJs = fs.readFileSync(path.join(rootDir, 'collection-viewer.js'), 'utf8');
+
+  const fullArr = JSON.parse(fullSrc.match(/const XBEP_COLLECTION = (\[.*\]);/s)[1]);
+  const aliveArr = JSON.parse(aliveSrc.match(/const XBEP_COLLECTION = (\[.*\]);/s)[1]);
+  const deadArr = JSON.parse(deadSrc.match(/window\.XBEP_COLLECTION_DEAD = (\[.*\]);/s)[1]);
+
+  assert.equal(aliveArr.length + deadArr.length, fullArr.length, 'alive + dead partition must equal full collection count');
+  assert.ok(aliveSrc.includes('const COLL_TOTAL_COUNT = ' + fullArr.length + ';'));
+  assert.ok(aliveSrc.includes('const COLL_DEAD_COUNT = ' + deadArr.length + ';'));
+  assert.ok(deadArr.every(c => c.dead && !(c.mega_url && !c.mega_dead) && !c.od_url && !c.mf_url), 'collections-dead.js must contain only pure-dead items');
+  assert.ok(collJs.includes('function ensureDeadLoaded()'), 'collection-viewer.js must define ensureDeadLoaded()');
+  assert.ok(collJs.includes('collections-dead.js'), 'collection-viewer.js must lazy-load collections-dead.js');
+});
