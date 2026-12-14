@@ -20,3 +20,8 @@ __pycache__/
 
 # โฟลเดอร์ชั่วคราวของกระบวนการ architect (design ฉบับจริงอยู่ที่ docs/streaming-redesign.md)
 .architect-tmp/
+
+# Local GUI audit screenshots and scratch logo exports
+gui-test-screenshots/audit-*.png
+gui-test-screenshots/round-*/
+gdfv-logo-512.png
