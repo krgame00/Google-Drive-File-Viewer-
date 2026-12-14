@@ -1035,3 +1035,41 @@ test('[Solid Explorer v2] HD thumbnail upgrade (=s1200/=s480), 5-min RAM folder 
   assert.ok(sdFetch.includes('corpora=drive&driveId=sd_team_1'), 'Shared Drive query includes corpora=drive and driveId');
   assert.ok(sdFetch.includes(encodeURIComponent("'sd_team_1' in parents and trashed=false")), 'Shared Drive query lists root of driveId');
 });
+
+test('[Tracks 2/3/4] Folder total size + cache indicator, mobile breadcrumb auto-scroll, and collection quality sort', async () => {
+  const h = createExplorerHarness({
+    accessToken: 'tok_t234_test',
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({
+        files: [
+          { id: 'f1', name: 'Clip A.mp4', mimeType: 'video/mp4', size: '1048576' },
+          { id: 'f2', name: 'Clip B.mp4', mimeType: 'video/mp4', size: '2097152' }
+        ]
+      })
+    })
+  });
+  h.els.breadcrumb.scrollWidth = 420;
+  h.els.breadcrumb.scrollLeft = 0;
+
+  h.bridge.navStack = [{ id: 'root', name: 'Root' }, { id: 'sub', name: 'Deep Folder' }];
+  await h.explorer.listFolder('sub', 'Deep Folder');
+  assert.ok(h.els.filesWrap.innerHTML.includes('3145728 B'), 'filesCount shows total folder size');
+  assert.equal(h.els.filesWrap.innerHTML.includes('⚡ แคช'), false, 'fresh fetch does not show cache badge');
+  assert.equal(h.els.breadcrumb.scrollLeft, 420, 'renderBreadcrumb auto-scrolls horizontally to deepest active folder');
+
+  // 2nd load hits 5-min RAM cache and shows ⚡ แคช
+  await h.explorer.listFolder('sub', 'Deep Folder');
+  assert.ok(h.els.filesWrap.innerHTML.includes('⚡ แคช'), 'RAM cache hit displays ⚡ แคช indicator in #filesCount');
+
+  // forceRefresh clears ⚡ แคช
+  await h.explorer.listFolder('sub', 'Deep Folder', { forceRefresh: true });
+  assert.equal(h.els.filesWrap.innerHTML.includes('⚡ แคช'), false, 'forceRefresh clears ⚡ แคช indicator');
+
+  // Track 3: #collSort supports quality sort in index.html & collection-viewer.js
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const collJs = fs.readFileSync(path.join(rootDir, 'collection-viewer.js'), 'utf8');
+  assert.match(html, /<option value="quality">คุณภาพสูงสุด<\/option>/);
+  assert.ok(collJs.includes('function qualityRank(item)'), 'collection-viewer.js defines qualityRank for quality sort');
+  assert.ok(collJs.includes('sortMode==="quality"'), 'collection-viewer.js handles sortMode==="quality"');
+});

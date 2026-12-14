@@ -71,7 +71,7 @@
 
   let q = "";
   let sortMode = localStorage.getItem("gdv_coll_sort") || "newest";
-  if(!["newest","oldest","name"].includes(sortMode)) sortMode="newest";
+  if(!["newest","oldest","name","quality"].includes(sortMode)) sortMode="newest";
   const sortEl=document.getElementById("collSort");
   sortEl.value=sortMode;
   sortEl.addEventListener("change",function(){sortMode=sortEl.value;localStorage.setItem("gdv_coll_sort",sortMode);collPage=1;localStorage.setItem("gdv_coll_page","1");render();});
@@ -465,7 +465,12 @@
 
     var filtered = XBEP_COLLECTION.filter(collMatches);
 
-    filtered.sort(function(a,b){if(sortMode==="name") return (a.drive_name||a.title||"").localeCompare(b.drive_name||b.title||"","th",{numeric:true});var ad=dateKey(a.date),bd=dateKey(b.date);if(!ad || !bd) return ad ? -1 : bd ? 1 : 0;return sortMode==="oldest" ? ad-bd : bd-ad;});
+    function qualityRank(item){
+      var cats=Array.isArray(item&&item.category)?item.category:[];
+      var base=cats.includes("uh4k")?4:cats.includes("hd1080")?3:cats.includes("hd720")?2:cats.includes("sd")?1:0;
+      return base+(cats.includes("long60m")?0.5:0);
+    }
+    filtered.sort(function(a,b){if(sortMode==="name") return (a.drive_name||a.title||"").localeCompare(b.drive_name||b.title||"","th",{numeric:true});if(sortMode==="quality"){var qd=qualityRank(b)-qualityRank(a);if(qd) return qd;}var ad=dateKey(a.date),bd=dateKey(b.date);if(!ad || !bd) return ad ? -1 : bd ? 1 : 0;return sortMode==="oldest" ? ad-bd : bd-ad;});
     grid.innerHTML="";
 
     if(countEl) countEl.textContent = "แสดง "+filtered.length+" จาก "+XBEP_COLLECTION.length+" รายการ";

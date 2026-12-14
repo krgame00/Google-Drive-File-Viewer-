@@ -42,6 +42,30 @@
   // (สองจุดนี้ห้ามต่างกัน ไม่งั้น Google จะถือเป็น scope ใหม่และโชว์หน้า consent)
   const AUTH_SCOPE = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/drive.appdata";
 
+  // Solid Explorer v2 module-scoped state & pure helpers (kept outside `with (appApi)` for clean lexical scope)
+  const FOLDER_RAM_CACHE_TTL_MS = 300000; // 5 minutes (Solid Explorer FileSystemCache)
+  const FOLDER_RAM_CACHE_MAX = 50;
+  const folderRamCache = new Map();
+  const SHARED_DRIVES_TTL_MS = 300000;
+  let sharedDrivesCache = null;
+
+  function upgradeDriveThumbUrl(url, size) {
+    if (!url || typeof url !== "string") return url || "";
+    const target = Number(size) > 0 ? Math.round(Number(size)) : 480;
+    return url.replace(/=s220(?=(?:$|[?&-]))/, "=s" + target);
+  }
+
+  function invalidateFolderCache(folderId) {
+    if (!folderId) {
+      folderRamCache.clear();
+      return;
+    }
+    const suffix = "::" + String(folderId);
+    Array.from(folderRamCache.keys()).forEach(function (k) {
+      if (k.endsWith(suffix)) folderRamCache.delete(k);
+    });
+  }
+
   with (appApi) {
       function refreshClientIdStatus() {
 
@@ -721,33 +745,12 @@
         return c.signal;
       }
 
-      const FOLDER_RAM_CACHE_TTL_MS = 300000; // 5 minutes (Solid Explorer FileSystemCache)
-      const FOLDER_RAM_CACHE_MAX = 50;
-      const folderRamCache = new Map();
-
-      function upgradeDriveThumbUrl(url, size) {
-        if (!url || typeof url !== "string") return url || "";
-        const target = Number(size) > 0 ? Math.round(Number(size)) : 480;
-        return url.replace(/=s220(?=(?:$|[?&-]))/, "=s" + target);
-      }
-
       function folderCacheKey(folderId, auth) {
         const mode = (auth && auth.mode) || "none";
         const tokTail = (mode === "bearer" && typeof accessToken === "string" && accessToken)
           ? accessToken.slice(-12)
           : mode;
         return tokTail + "::" + String(folderId || "");
-      }
-
-      function invalidateFolderCache(folderId) {
-        if (!folderId) {
-          folderRamCache.clear();
-          return;
-        }
-        const suffix = "::" + String(folderId);
-        Array.from(folderRamCache.keys()).forEach(function (k) {
-          if (k.endsWith(suffix)) folderRamCache.delete(k);
-        });
       }
 
       async function findFolderCover(folderId) {
@@ -914,7 +917,7 @@
         if (!forceRefresh && cacheKey && typeof folderRamCache !== "undefined") {
           const cachedEntry = folderRamCache.get(cacheKey);
           if (cachedEntry && cachedEntry.expiresAt > Date.now()) {
-            renderFiles(cachedEntry.files);
+            renderFiles(cachedEntry.files, { fromCache: true });
             displayedFolderId = folderId;
             const saved = folderPositions.get(folderId);
             const search = document.getElementById("fileSearch");
@@ -1204,7 +1207,7 @@
                '</div>';
       }
 
-      function renderFiles(files) {
+      function renderFiles(files, renderOpts) {
               if (activeLoadMoreObserver) {
                 try { activeLoadMoreObserver.disconnect(); } catch (_) {}
                 activeLoadMoreObserver = null;
@@ -1257,6 +1260,14 @@
 
               const fileCount = files.length - folderCount;
 
+              const totalBytes = files.reduce(function (sum, f) {
+                if (!f || f.mimeType === "application/vnd.google-apps.folder") return sum;
+                const n = Number(f.size);
+                return sum + (Number.isFinite(n) && n > 0 ? n : 0);
+              }, 0);
+              const sizePart = totalBytes > 0 && typeof formatSize === "function" ? (" · " + formatSize(totalBytes)) : "";
+              const cachePart = (renderOpts && renderOpts.fromCache) ? " · ⚡ แคช" : "";
+
               currentFolderId = navStack.length ? navStack[navStack.length - 1].id : null;
               const isVirtualCurrent = isVirtualFolderId(currentFolderId);
               const isRecentRoot = currentFolderId === "__RECENT__";
@@ -1307,7 +1318,7 @@
 
                   '<h2 style="margin: 0; padding-bottom: 2px;">' + escapeHtml(navStack[navStack.length - 1].name) + '</h2>' +
 
-                  '<span class="files-count" id="filesCount">' + folderCount + ' โฟลเดอร์ · ' + fileCount + ' ไฟล์</span>' +
+                  '<span class="files-count" id="filesCount">' + folderCount + ' โฟลเดอร์ · ' + fileCount + ' ไฟล์' + sizePart + cachePart + '</span>' +
 
                 '</div>' +
 
@@ -1871,9 +1882,6 @@
         "__STARRED__": "ติดดาว"
       };
 
-      const SHARED_DRIVES_TTL_MS = 300000;
-      let sharedDrivesCache = null;
-
       function isVirtualFolderId(id) {
         return typeof id === "string" && (
           !!VIRTUAL_ROOT_LABELS[id] ||
@@ -2157,6 +2165,10 @@
 
         const bcBack = document.getElementById("bcBack");
         if (bcBack) bcBack.addEventListener("click", function () { smartBack(); });
+
+        if (typeof breadcrumb.scrollWidth === "number") {
+          breadcrumb.scrollLeft = breadcrumb.scrollWidth;
+        }
       }
 
       function goUp() {
@@ -2267,7 +2279,6 @@
       asyncBridge.listFolder = listFolder;
       asyncBridge.refreshWorkerSession = refreshWorkerSession;
       asyncBridge.loadSharedDrives = loadSharedDrives;
-      asyncBridge.FOLDER_RAM_CACHE_TTL_MS = FOLDER_RAM_CACHE_TTL_MS;
     }
   }
 
@@ -2279,7 +2290,6 @@
     listFolder,
     refreshWorkerSession,
     loadSharedDrives,
-    FOLDER_RAM_CACHE_TTL_MS,
   } = asyncBridge;
   appApi.explorer = {
     refreshClientIdStatus,
