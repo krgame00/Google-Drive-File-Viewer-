@@ -567,6 +567,14 @@
           authBtnText.textContent = remembered ? "เชื่อมต่อ Google อีกครั้ง" : "ลงชื่อเข้าใช้ Google";
 
         }
+        if (signedIn && accessToken) {
+          if (typeof document !== "undefined" && document.getElementById("driveShortcuts") && typeof loadSharedDrives === "function") {
+            loadSharedDrives(false).catch(function () {});
+          }
+        } else {
+          if (typeof invalidateFolderCache === "function") invalidateFolderCache();
+          if (typeof clearSharedDrivesUI === "function") clearSharedDrivesUI();
+        }
 
       }
 
@@ -713,6 +721,35 @@
         return c.signal;
       }
 
+      const FOLDER_RAM_CACHE_TTL_MS = 300000; // 5 minutes (Solid Explorer FileSystemCache)
+      const FOLDER_RAM_CACHE_MAX = 50;
+      const folderRamCache = new Map();
+
+      function upgradeDriveThumbUrl(url, size) {
+        if (!url || typeof url !== "string") return url || "";
+        const target = Number(size) > 0 ? Math.round(Number(size)) : 480;
+        return url.replace(/=s220(?=(?:$|[?&-]))/, "=s" + target);
+      }
+
+      function folderCacheKey(folderId, auth) {
+        const mode = (auth && auth.mode) || "none";
+        const tokTail = (mode === "bearer" && typeof accessToken === "string" && accessToken)
+          ? accessToken.slice(-12)
+          : mode;
+        return tokTail + "::" + String(folderId || "");
+      }
+
+      function invalidateFolderCache(folderId) {
+        if (!folderId) {
+          folderRamCache.clear();
+          return;
+        }
+        const suffix = "::" + String(folderId);
+        Array.from(folderRamCache.keys()).forEach(function (k) {
+          if (k.endsWith(suffix)) folderRamCache.delete(k);
+        });
+      }
+
       async function findFolderCover(folderId) {
         const auth = authParams();
         if (auth.mode === "none") return null;
@@ -725,7 +762,7 @@
           if (!response.ok) throw new Error("Selected cover unavailable");
           const file = await response.json();
           if (!file.thumbnailLink) throw new Error("Selected cover has no thumbnail");
-          return { url: file.thumbnailLink, video: false };
+          return { url: typeof upgradeDriveThumbUrl === "function" ? upgradeDriveThumbUrl(file.thumbnailLink, 1200) : file.thumbnailLink, video: false };
         }
         let pageToken = "";
         // Bound API work; only inspect media directly inside this folder.
@@ -740,7 +777,7 @@
           if (!response.ok) throw new Error("Folder cover unavailable");
           const data = await response.json();
           const file = (data && data.files || []).find(f => f.thumbnailLink);
-          if (file) return { url: file.thumbnailLink, video: file.mimeType.startsWith("video/") };
+          if (file) return { url: typeof upgradeDriveThumbUrl === "function" ? upgradeDriveThumbUrl(file.thumbnailLink, 1200) : file.thumbnailLink, video: file.mimeType.startsWith("video/") };
           pageToken = data && data.nextPageToken;
           if (!pageToken) break;
         }
@@ -764,7 +801,7 @@
               if (!innerRes || !innerRes.ok) continue;
               const innerData = await innerRes.json().catch(() => null);
               const innerFile = ((innerData && innerData.files) || []).find(f => f.thumbnailLink);
-              if (innerFile) return { url: innerFile.thumbnailLink, video: innerFile.mimeType.startsWith("video/") };
+              if (innerFile) return { url: typeof upgradeDriveThumbUrl === "function" ? upgradeDriveThumbUrl(innerFile.thumbnailLink, 1200) : innerFile.thumbnailLink, video: innerFile.mimeType.startsWith("video/") };
             }
           }
         } catch (_) {}
@@ -831,7 +868,7 @@
         }
       }
 
-      async function listFolder(folderId, folderName) {
+      async function listFolder(folderId, folderName, options) {
         saveFolderPosition();
         displayedFolderId = null;
         if (typeof visibleFiles !== "undefined") visibleFiles = null;
@@ -846,12 +883,14 @@
         if (typeof updateDriveShortcutActive === "function") updateDriveShortcutActive(folderId);
 
         const isSearch = typeof folderId === "string" && folderId.indexOf("__SEARCH__:") === 0;
+        const isSharedDrive = typeof folderId === "string" && folderId.indexOf("__SHARED_DRIVE__:") === 0;
         const isVirtual = typeof folderId === "string" && (
           folderId === "__MY_DRIVE__" ||
           folderId === "__SHARED_WITH_ME__" ||
           folderId === "__RECENT__" ||
           folderId === "__STARRED__" ||
-          isSearch
+          isSearch ||
+          isSharedDrive
         );
 
         if (isSearch && !folderId.slice("__SEARCH__:".length).trim()) {
@@ -868,6 +907,29 @@
             renderNeedAuth();
           }
           return;
+        }
+
+        const forceRefresh = !!(options && options.forceRefresh);
+        const cacheKey = (typeof folderCacheKey === "function") ? folderCacheKey(folderId, auth) : null;
+        if (!forceRefresh && cacheKey && typeof folderRamCache !== "undefined") {
+          const cachedEntry = folderRamCache.get(cacheKey);
+          if (cachedEntry && cachedEntry.expiresAt > Date.now()) {
+            renderFiles(cachedEntry.files);
+            displayedFolderId = folderId;
+            const saved = folderPositions.get(folderId);
+            const search = document.getElementById("fileSearch");
+            if (saved && search && saved.query && search.value !== saved.query) {
+              search.value = saved.query;
+              search.dispatchEvent(new Event("input"));
+            }
+            requestAnimationFrame(() => {
+              if (request !== folderRequest) return;
+              if (saved) window.scrollTo({ top: saved.y, behavior: "instant" });
+              else document.getElementById("browserCard").scrollIntoView({ block: "start", behavior: "instant" });
+            });
+            return;
+          }
+          if (cachedEntry) folderRamCache.delete(cacheKey);
         }
 
         renderLoading(folderName);
@@ -904,6 +966,10 @@
             query = "name contains '" + safeQ + "' and trashed=false";
             orderBy = "folder,name";
             maxItems = 500;
+          } else if (isSharedDrive) {
+            const sdId = folderId.slice("__SHARED_DRIVE__:".length).trim().replace(/'/g, "\\'");
+            query = "'" + sdId + "' in parents and trashed=false";
+            orderBy = "folder,name";
           }
 
           while (true) {
@@ -914,6 +980,7 @@
               "&orderBy=" + encodeURIComponent(orderBy) +
               "&pageSize=" + pageSize +
               "&supportsAllDrives=true&includeItemsFromAllDrives=true" +
+              (isSharedDrive ? ("&corpora=drive&driveId=" + encodeURIComponent(folderId.slice("__SHARED_DRIVE__:".length).trim())) : "") +
               "&fields=files(id,name,mimeType,thumbnailLink,iconLink,modifiedTime,viewedByMeTime,size,videoMediaMetadata(width,height)),nextPageToken";
             if (pageToken) url += "&pageToken=" + encodeURIComponent(pageToken);
             if (auth.mode === "key") url += "&key=" + apiKey;
@@ -938,6 +1005,16 @@
           }
 
           if (request === folderRequest) {
+            if (cacheKey && typeof folderRamCache !== "undefined") {
+              if (folderRamCache.size >= (typeof FOLDER_RAM_CACHE_MAX === "number" ? FOLDER_RAM_CACHE_MAX : 50)) {
+                const oldestKey = folderRamCache.keys().next().value;
+                if (oldestKey !== undefined) folderRamCache.delete(oldestKey);
+              }
+              folderRamCache.set(cacheKey, {
+                files: collected,
+                expiresAt: Date.now() + (typeof FOLDER_RAM_CACHE_TTL_MS === "number" ? FOLDER_RAM_CACHE_TTL_MS : 300000)
+              });
+            }
             renderFiles(collected);
             displayedFolderId = folderId;
             const saved = folderPositions.get(folderId);
@@ -1142,9 +1219,10 @@
               const persistThumbs = files.length <= 120;
               files.forEach(function (f) {
                 if (f.thumbnailLink) {
-                  mediaThumbs[f.id] = f.thumbnailLink;
+                  const hiResThumb = upgradeDriveThumbUrl(f.thumbnailLink, 1200);
+                  mediaThumbs[f.id] = hiResThumb;
                   if (persistThumbs) {
-                    try { localStorage.setItem("gdv_thumb_" + f.id, f.thumbnailLink); } catch (_) {}
+                    try { localStorage.setItem("gdv_thumb_" + f.id, hiResThumb); } catch (_) {}
                   }
                 }
               });
@@ -1272,6 +1350,12 @@
 
                             '</button>' +
 
+                            '<button type="button" id="refreshFolderBtn" class="" title="รีเฟรชโฟลเดอร์นี้ (โหลดใหม่จาก Drive)" aria-label="รีเฟรชโฟลเดอร์นี้">' +
+
+                              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>' +
+
+                            '</button>' +
+
                 '</div>' +
 
                 (isVirtualCurrent ? '' : (
@@ -1333,7 +1417,8 @@
           const dataType = fileTypeOf(f);
           let thumbHtml = genericIconSvg(iconKind);
           if (f.thumbnailLink && !isFolder) {
-            thumbHtml += '<img class="thumb-img" src="' + escapeAttr(f.thumbnailLink) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'" />';
+            const cardThumb = upgradeDriveThumbUrl(f.thumbnailLink, 480);
+            thumbHtml += '<img class="thumb-img" src="' + escapeAttr(cardThumb) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'" />';
           }
           const ext = fileExt(f.name);
           const badgeText = isFolder ? "Folder" : kind !== "file" ? kind : iconKind === "pdf" ? "PDF" : (ext || "file");
@@ -1690,6 +1775,15 @@
                 }
 
                 if (densityBtn) densityBtn.addEventListener("click", cycleDensity);
+                const refreshFolderBtn = document.getElementById("refreshFolderBtn");
+                if (refreshFolderBtn) {
+                  refreshFolderBtn.addEventListener("click", function () {
+                    const cur = navStack[navStack.length - 1];
+                    if (!cur || !cur.id) return;
+                    invalidateFolderCache(cur.id);
+                    listFolder(cur.id, cur.name, { forceRefresh: true });
+                  });
+                }
 
                 applyDensity();
 
@@ -1777,14 +1871,28 @@
         "__STARRED__": "ติดดาว"
       };
 
+      const SHARED_DRIVES_TTL_MS = 300000;
+      let sharedDrivesCache = null;
+
       function isVirtualFolderId(id) {
-        return typeof id === "string" && (!!VIRTUAL_ROOT_LABELS[id] || id.indexOf("__SEARCH__:") === 0);
+        return typeof id === "string" && (
+          !!VIRTUAL_ROOT_LABELS[id] ||
+          id.indexOf("__SEARCH__:") === 0 ||
+          id.indexOf("__SHARED_DRIVE__:") === 0
+        );
       }
 
       function virtualLabelFor(id) {
         if (VIRTUAL_ROOT_LABELS[id]) return VIRTUAL_ROOT_LABELS[id];
         if (typeof id === "string" && id.indexOf("__SEARCH__:") === 0) {
           return "ค้นหาทั้งไดรฟ์: " + id.slice("__SEARCH__:".length);
+        }
+        if (typeof id === "string" && id.indexOf("__SHARED_DRIVE__:") === 0) {
+          const sdId = id.slice("__SHARED_DRIVE__:".length).trim();
+          const hit = sharedDrivesCache && Array.isArray(sharedDrivesCache.drives)
+            ? sharedDrivesCache.drives.find(function (d) { return d && d.id === sdId; })
+            : null;
+          return (hit && hit.name) ? hit.name : "Shared Drive";
         }
         return "Drive";
       }
@@ -1799,7 +1907,80 @@
           const q = id.slice("__SEARCH__:".length).trim();
           return q ? ("https://drive.google.com/drive/search?q=" + encodeURIComponent(q)) : "https://drive.google.com/drive/my-drive";
         }
+        if (typeof id === "string" && id.indexOf("__SHARED_DRIVE__:") === 0) {
+          const sdId = id.slice("__SHARED_DRIVE__:".length).trim();
+          return sdId ? ("https://drive.google.com/drive/folders/" + encodeURIComponent(sdId)) : "https://drive.google.com/drive/shared-drives";
+        }
         return "https://drive.google.com/drive/folders/" + encodeURIComponent(id);
+      }
+
+      function clearSharedDrivesUI() {
+        sharedDrivesCache = null;
+        if (typeof document === "undefined") return;
+        const wrap = document.getElementById("driveShortcuts");
+        if (!wrap || typeof wrap.querySelectorAll !== "function") return;
+        wrap.querySelectorAll('.drive-shortcut-btn[data-shared-drive="1"]').forEach(function (el) {
+          if (typeof el.remove === "function") el.remove();
+        });
+      }
+
+      function renderSharedDrivePills(drives) {
+        if (typeof document === "undefined") return;
+        const wrap = document.getElementById("driveShortcuts");
+        if (!wrap || typeof wrap.querySelector !== "function") return;
+        const pills = wrap.querySelector(".drive-shortcuts-pills");
+        if (!pills) return;
+        if (typeof pills.querySelectorAll === "function") {
+          pills.querySelectorAll('.drive-shortcut-btn[data-shared-drive="1"]').forEach(function (el) {
+            if (typeof el.remove === "function") el.remove();
+          });
+        }
+        const list = Array.isArray(drives) ? drives : [];
+        const cur = navStack && navStack.length ? navStack[navStack.length - 1] : null;
+        list.forEach(function (d) {
+          if (!d || !d.id || !d.name) return;
+          const rootId = "__SHARED_DRIVE__:" + d.id;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "drive-shortcut-btn" + (cur && cur.id === rootId ? " active" : "");
+          btn.dataset.driveRoot = rootId;
+          btn.dataset.sharedDrive = "1";
+          btn.title = "Shared Drive: " + d.name;
+          btn.innerHTML =
+            '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="7" rx="2"/><rect x="2" y="13" width="20" height="7" rx="2"/><circle cx="6" cy="7.5" r="1"/><circle cx="6" cy="16.5" r="1"/></svg>' +
+            '<span>' + escapeHtml(d.name) + '</span>';
+          btn.addEventListener("click", function () {
+            openVirtualDriveRoot(rootId, d.name);
+          });
+          pills.appendChild(btn);
+        });
+      }
+
+      async function loadSharedDrives(forceRefresh) {
+        const auth = authParams();
+        if (auth.mode !== "bearer" || !accessToken) {
+          clearSharedDrivesUI();
+          return [];
+        }
+        if (!forceRefresh && sharedDrivesCache && sharedDrivesCache.token === accessToken && (Date.now() - sharedDrivesCache.fetchedAt) < SHARED_DRIVES_TTL_MS) {
+          renderSharedDrivePills(sharedDrivesCache.drives);
+          return sharedDrivesCache.drives;
+        }
+        try {
+          const res = await fetch("https://www.googleapis.com/drive/v3/drives?pageSize=50&fields=drives(id,name)", {
+            headers: auth.headers || {}
+          });
+          if (!res || !res.ok) return [];
+          const data = await res.json().catch(function () { return {}; });
+          const drives = Array.isArray(data && data.drives)
+            ? data.drives.filter(function (d) { return d && d.id && d.name; })
+            : [];
+          sharedDrivesCache = { token: accessToken, drives: drives, fetchedAt: Date.now() };
+          renderSharedDrivePills(drives);
+          return drives;
+        } catch (_) {
+          return [];
+        }
       }
 
       function encodeHashId(id) {
@@ -1850,7 +2031,7 @@
         }
       }
 
-      function openVirtualDriveRoot(virtualId) {
+      function openVirtualDriveRoot(virtualId, customLabel) {
         if (typeof virtualId !== "string" || !isVirtualFolderId(virtualId)) return;
         let normalizedId = virtualId;
         if (virtualId.indexOf("__SEARCH__:") === 0) {
@@ -1858,7 +2039,7 @@
           if (!q) return;
           normalizedId = "__SEARCH__:" + q;
         }
-        const label = virtualLabelFor(normalizedId);
+        const label = customLabel || virtualLabelFor(normalizedId);
         navStack = [{ id: normalizedId, name: label }];
         pushHash(normalizedId);
         openFolderAndReveal(normalizedId, label);
@@ -2085,6 +2266,8 @@
       asyncBridge.findFolderCover = findFolderCover;
       asyncBridge.listFolder = listFolder;
       asyncBridge.refreshWorkerSession = refreshWorkerSession;
+      asyncBridge.loadSharedDrives = loadSharedDrives;
+      asyncBridge.FOLDER_RAM_CACHE_TTL_MS = FOLDER_RAM_CACHE_TTL_MS;
     }
   }
 
@@ -2095,6 +2278,8 @@
     findFolderCover,
     listFolder,
     refreshWorkerSession,
+    loadSharedDrives,
+    FOLDER_RAM_CACHE_TTL_MS,
   } = asyncBridge;
   appApi.explorer = {
     refreshClientIdStatus,
@@ -2135,7 +2320,11 @@
     pushHash,
     openVirtualDriveRoot,
     isVirtualFolderId,
-    bindDriveShortcuts
+    bindDriveShortcuts,
+    upgradeDriveThumbUrl,
+    invalidateFolderCache,
+    loadSharedDrives,
+    FOLDER_RAM_CACHE_TTL_MS
   };
 
   // The main app IIFE runs before this script, so the explorer-dependent part of

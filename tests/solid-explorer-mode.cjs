@@ -969,3 +969,69 @@ test('[Verifier regressions] mediaList ignores hidden filesWrap or empty DOM wit
   await h.explorer.listFolder('__MY_DRIVE__', 'My Drive');
   assert.equal(prevObs.disconnected, true, 'listFolder() disconnects previous activeLoadMoreObserver before early return');
 });
+
+test('[Solid Explorer v2] HD thumbnail upgrade (=s1200/=s480), 5-min RAM folder cache + refresh, and auto-discovered Shared Drives', async () => {
+  const fetchedUrls = [];
+  const h = createExplorerHarness({
+    accessToken: 'tok_v2_test_123456',
+    fetch: async (url) => {
+      fetchedUrls.push(String(url));
+      if (String(url).includes('/drive/v3/drives')) {
+        return {
+          ok: true,
+          json: async () => ({ drives: [{ id: 'sd_team_1', name: 'Team Archive' }] })
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          files: [
+            {
+              id: 'img1',
+              name: 'Photo 1.jpg',
+              mimeType: 'image/jpeg',
+              thumbnailLink: 'https://lh3.googleusercontent.com/abc123=s220',
+              size: '2048'
+            }
+          ]
+        })
+      };
+    }
+  });
+
+  // 1. HD thumbnail upgrade (=s220 -> =s480 / =s1200; non-=s220 untouched)
+  assert.equal(h.explorer.upgradeDriveThumbUrl('https://lh3.googleusercontent.com/abc=s220', 480), 'https://lh3.googleusercontent.com/abc=s480');
+  assert.equal(h.explorer.upgradeDriveThumbUrl('https://lh3.googleusercontent.com/abc=s220', 1200), 'https://lh3.googleusercontent.com/abc=s1200');
+  assert.equal(h.explorer.upgradeDriveThumbUrl('https://img.test/plain.jpg', 1200), 'https://img.test/plain.jpg');
+  assert.equal(h.explorer.FOLDER_RAM_CACHE_TTL_MS, 300000);
+
+  // 2. 5-min RAM folder cache: 1st call fetches, 2nd call hits RAM cache (0 extra fetch), forceRefresh re-fetches
+  h.bridge.navStack = [{ id: 'folder_v2', name: 'V2 Folder' }];
+  await h.explorer.listFolder('folder_v2', 'V2 Folder');
+  assert.equal(fetchedUrls.length, 1, 'initial folder load calls Drive API once');
+  assert.equal(h.bridge.mediaThumbs.img1, 'https://lh3.googleusercontent.com/abc123=s1200', 'mediaThumbs stores =s1200 HD thumbnail');
+  assert.ok(h.els.filesGrid.innerHTML.includes('=s480'), 'grid card renders =s480 thumbnail');
+  assert.ok(h.els.filesWrap.innerHTML.includes('id="refreshFolderBtn"'), 'toolbar renders #refreshFolderBtn');
+
+  await h.explorer.listFolder('folder_v2', 'V2 Folder');
+  assert.equal(fetchedUrls.length, 1, 'second load within 5-min TTL serves from RAM cache without extra fetch');
+
+  await h.explorer.listFolder('folder_v2', 'V2 Folder', { forceRefresh: true });
+  assert.equal(fetchedUrls.length, 2, 'forceRefresh bypasses RAM cache and reloads from Drive API');
+
+  h.explorer.invalidateFolderCache('folder_v2');
+  await h.explorer.listFolder('folder_v2', 'V2 Folder');
+  assert.equal(fetchedUrls.length, 3, 'invalidateFolderCache clears cached entry');
+
+  // 3. Auto-discovered Shared Drives (/drive/v3/drives) & __SHARED_DRIVE__:<id> virtual root
+  const drives = await h.explorer.loadSharedDrives(true);
+  assert.equal(drives.length, 1);
+  assert.equal(drives[0].id, 'sd_team_1');
+  assert.equal(h.explorer.isVirtualFolderId('__SHARED_DRIVE__:sd_team_1'), true);
+
+  h.bridge.navStack = [{ id: '__SHARED_DRIVE__:sd_team_1', name: 'Team Archive' }];
+  await h.explorer.listFolder('__SHARED_DRIVE__:sd_team_1', 'Team Archive');
+  const sdFetch = fetchedUrls[fetchedUrls.length - 1];
+  assert.ok(sdFetch.includes('corpora=drive&driveId=sd_team_1'), 'Shared Drive query includes corpora=drive and driveId');
+  assert.ok(sdFetch.includes(encodeURIComponent("'sd_team_1' in parents and trashed=false")), 'Shared Drive query lists root of driveId');
+});
