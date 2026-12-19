@@ -1,5 +1,5 @@
 // Auto-generated from collections-data.js by tools/collection_data.js (do not edit directly)
-const COLL_CHECKED_AT = "19 ธ.ค. 69 (07:05 น.)";
+const COLL_CHECKED_AT = "20 ธ.ค. 69 (06:42 น.)";
 const COLL_TOTAL_COUNT = 335;
 const COLL_DRIVE_DEAD_COUNT = 291;
 const COLL_DEAD_COUNT = 233;
