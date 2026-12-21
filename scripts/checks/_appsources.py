@@ -6,6 +6,7 @@ Scripts must therefore never assume a symbol still lives inside index.html.
 """
 
 import json
+import os
 import pathlib
 import re
 
@@ -51,7 +52,11 @@ def grep_app(pattern):
 
 
 def default_api_key():
-    """DEFAULT_APIKEY from the app (index.html or its modules)."""
+    """Drive API key from CI/env first, falling back to app DEFAULT_APIKEY."""
+    for env_name in ("GDRIVE_API_KEY", "GOOGLE_DRIVE_API_KEY"):
+        env_key = os.environ.get(env_name, "").strip()
+        if env_key:
+            return env_key
     _, m = grep_app(r'DEFAULT_APIKEY\s*=\s*"([^"]+)"')
     return m.group(1)
 

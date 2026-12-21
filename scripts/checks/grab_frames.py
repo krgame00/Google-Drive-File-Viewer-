@@ -136,7 +136,7 @@ def main() -> int:
 
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    print(f"{len(todo)} folders, key {key[:12]}..., {args.workers} workers, seek {args.at}s")
+    print(f"{len(todo)} folders, {args.workers} workers, seek {args.at}s")
 
     results: list[dict] = []
     done = ok = 0

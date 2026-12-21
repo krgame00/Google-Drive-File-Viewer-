@@ -176,7 +176,7 @@ test('open-ended media requests stream past the first 8 MiB in one continuous 20
 
 test('worker responses expose revision header via CORS without credentials',async()=>{
  const {createDriveWorker,WORKER_REVISION}=await worker;
- assert.match(WORKER_REVISION,/^2026-11/);
+ assert.match(WORKER_REVISION,/^2026-\d{2}-\d{2}-r\d+$/);
  const optRes=await createDriveWorker().fetch(new Request('https://worker.test/?id=w17',{method:'OPTIONS'}));
  assert.equal(optRes.status,204);
  assert.equal(optRes.headers.get('X-GDV-Worker-Rev'),WORKER_REVISION);
@@ -189,9 +189,11 @@ test('worker responses expose revision header via CORS without credentials',asyn
 test('telemetry endpoint accepts POST error summary, logs, and GET serves recent reports in JSON and HTML',async()=>{
  const {createDriveWorker}=await worker;
  const app=createDriveWorker();
- const opt=await app.fetch(new Request('https://worker.test/telemetry',{method:'OPTIONS'}));
+ const allowedOrigin='https://krgame00.github.io';
+ const adminEnv={TELEMETRY_ADMIN_TOKEN:'admin-secret'};
+ const opt=await app.fetch(new Request('https://worker.test/telemetry',{method:'OPTIONS',headers:{Origin:allowedOrigin}}),adminEnv);
  assert.equal(opt.status,204);
- assert.equal(opt.headers.get('Access-Control-Allow-Origin'),'*');
+ assert.equal(opt.headers.get('Access-Control-Allow-Origin'),allowedOrigin);
 
  const payload={
   fileId:'testFile123',
@@ -203,15 +205,18 @@ test('telemetry endpoint accepts POST error summary, logs, and GET serves recent
  };
  const postRes=await app.fetch(new Request('https://worker.test/telemetry',{
   method:'POST',
-  headers:{'Content-Type':'application/json'},
+  headers:{'Content-Type':'application/json',Origin:allowedOrigin},
   body:JSON.stringify(payload)
- }));
+ }),adminEnv);
  assert.equal(postRes.status,200);
+ assert.equal(postRes.headers.get('Access-Control-Allow-Origin'),allowedOrigin);
  const postJson=await postRes.json();
  assert.equal(postJson.ok,true);
  assert.equal(typeof postJson.stored,'number');
 
- const getRes=await app.fetch(new Request('https://worker.test/telemetry'));
+ const getRes=await app.fetch(new Request('https://worker.test/telemetry',{
+  headers:{Authorization:'Bearer admin-secret'}
+ }),adminEnv);
  assert.equal(getRes.status,200);
  const getJson=await getRes.json();
  assert.equal(getJson.ok,true);
@@ -221,9 +226,12 @@ test('telemetry endpoint accepts POST error summary, logs, and GET serves recent
  assert.equal(last.error,'downloadQuotaExceeded');
  assert.equal(last.detail,'M4/N3/R0');
 
- const htmlRes=await app.fetch(new Request('https://worker.test/telemetry?format=html'));
+ const htmlRes=await app.fetch(new Request('https://worker.test/telemetry?format=html',{
+  headers:{Authorization:'Bearer admin-secret'}
+ }),adminEnv);
  assert.equal(htmlRes.status,200);
  assert.match(htmlRes.headers.get('Content-Type'),/text\/html/);
+ assert.equal(htmlRes.headers.get('Referrer-Policy'),'no-referrer');
  const html=await htmlRes.text();
  assert.ok(html.includes('testFile123'));
  assert.ok(html.includes('downloadQuotaExceeded'));
@@ -406,14 +414,16 @@ test('OAuth /auth/exchange seals refresh_token with AES-GCM, /auth/refresh decry
     if (String(url).includes('/revoke')) return new Response('', {status: 200});
     return new Response('bad', {status: 400});
   });
-  const env = {GOOGLE_CLIENT_ID: 'cid-1', GOOGLE_CLIENT_SECRET: 'sec-1'};
+  const env = {GOOGLE_CLIENT_ID: 'cid-1', GOOGLE_CLIENT_SECRET: 'sec-1', SESSION_SECRET: 'session-sec-1'};
+  const authHeaders = {'Content-Type': 'application/json', Origin: 'https://krgame00.github.io'};
 
   // 1. Exchange code -> sealed sessionToken (never leaks raw refresh_token)
   const exRes = await app.fetch(new Request('https://worker.test/auth/exchange', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
+    method: 'POST', headers: authHeaders,
     body: JSON.stringify({code: 'auth-code-1', redirectUri: 'postmessage'}),
   }), env);
   assert.equal(exRes.status, 200);
+  assert.equal(exRes.headers.get('Access-Control-Allow-Origin'), 'https://krgame00.github.io');
   const exData = await exRes.json();
   assert.equal(exData.access_token, 'acc_initial');
   assert.match(exData.sessionToken, /^gdv1\./);
@@ -421,7 +431,7 @@ test('OAuth /auth/exchange seals refresh_token with AES-GCM, /auth/refresh decry
 
   // 2. Refresh using sealed sessionToken
   const refRes = await app.fetch(new Request('https://worker.test/auth/refresh', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
+    method: 'POST', headers: authHeaders,
     body: JSON.stringify({sessionToken: exData.sessionToken}),
   }), env);
   assert.equal(refRes.status, 200);
@@ -430,7 +440,7 @@ test('OAuth /auth/exchange seals refresh_token with AES-GCM, /auth/refresh decry
   // 3. Tampered sessionToken rejected with 401 and zero upstream calls
   const countBeforeTamper = calls.length;
   const badRes = await app.fetch(new Request('https://worker.test/auth/refresh', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
+    method: 'POST', headers: authHeaders,
     body: JSON.stringify({sessionToken: exData.sessionToken + 'tamper'}),
   }), env);
   assert.equal(badRes.status, 401);
@@ -438,7 +448,7 @@ test('OAuth /auth/exchange seals refresh_token with AES-GCM, /auth/refresh decry
 
   // 4. Revoke decrypts & revokes with Google
   const revRes = await app.fetch(new Request('https://worker.test/auth/revoke', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
+    method: 'POST', headers: authHeaders,
     body: JSON.stringify({sessionToken: exData.sessionToken}),
   }), env);
   assert.equal(revRes.status, 200);
@@ -446,9 +456,144 @@ test('OAuth /auth/exchange seals refresh_token with AES-GCM, /auth/refresh decry
 
   // 5. Unconfigured Worker returns 503 authNotConfigured
   const unconfRes = await app.fetch(new Request('https://worker.test/auth/refresh', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
+    method: 'POST', headers: authHeaders,
     body: JSON.stringify({sessionToken: exData.sessionToken}),
   }), {});
   assert.equal(unconfRes.status, 503);
   assert.equal((await unconfRes.json()).error, 'authNotConfigured');
+});
+
+test('telemetry GET fails closed without token, rejects query tokens, and POST enforces origin, size, and rate limits', async () => {
+  const {createDriveWorker} = await worker;
+  const app = createDriveWorker(fetch, {telemetryRateLimitMax: 2, telemetryRateLimitWindowMs: 60000});
+  const allowedOrigin = 'https://krgame00.github.io';
+
+  const unconfGet = await app.fetch(new Request('https://worker.test/telemetry'), {});
+  assert.equal(unconfGet.status, 503);
+  assert.equal((await unconfGet.json()).error, 'telemetryAuthNotConfigured');
+
+  const adminEnv = {TELEMETRY_ADMIN_TOKEN: 'secret-admin-tok'};
+  const noTokGet = await app.fetch(new Request('https://worker.test/telemetry'), adminEnv);
+  assert.equal(noTokGet.status, 401);
+  assert.equal((await noTokGet.json()).error, 'unauthorized');
+
+  const queryTokGet = await app.fetch(new Request('https://worker.test/telemetry?token=secret-admin-tok'), adminEnv);
+  assert.equal(queryTokGet.status, 401);
+
+  const wrongTokGet = await app.fetch(new Request('https://worker.test/telemetry', {
+    headers: {'X-GDV-Telemetry-Token': 'wrong-token'},
+  }), adminEnv);
+  assert.equal(wrongTokGet.status, 401);
+
+  const headerTokGet = await app.fetch(new Request('https://worker.test/telemetry', {
+    headers: {'X-GDV-Telemetry-Token': 'secret-admin-tok'},
+  }), adminEnv);
+  assert.equal(headerTokGet.status, 200);
+
+  const noOriginPost = await app.fetch(new Request('https://worker.test/telemetry', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({fileId: 'f1'}),
+  }), adminEnv);
+  assert.equal(noOriginPost.status, 403);
+  assert.equal((await noOriginPost.json()).error, 'forbiddenOrigin');
+
+  const bigPost = await app.fetch(new Request('https://worker.test/telemetry', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: allowedOrigin, 'CF-Connecting-IP': '1.2.3.4'},
+    body: JSON.stringify({fileId: 'f1', detail: 'a'.repeat(9000)}),
+  }), adminEnv);
+  assert.equal(bigPost.status, 413);
+  assert.equal((await bigPost.json()).error, 'payloadTooLarge');
+
+  const okPost = await app.fetch(new Request('https://worker.test/telemetry', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: allowedOrigin, 'CF-Connecting-IP': '1.2.3.4'},
+    body: JSON.stringify({fileId: 'f1'}),
+  }), adminEnv);
+  assert.equal(okPost.status, 200);
+
+  const limitedPost = await app.fetch(new Request('https://worker.test/telemetry', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: allowedOrigin, 'CF-Connecting-IP': '1.2.3.4'},
+    body: JSON.stringify({fileId: 'f1'}),
+  }), adminEnv);
+  assert.equal(limitedPost.status, 429);
+  assert.equal((await limitedPost.json()).error, 'rateLimited');
+  assert.ok(Number(limitedPost.headers.get('Retry-After')) >= 1);
+});
+
+test('auth endpoints require allowed Origin, fail closed without SESSION_SECRET, and allowlist redirectUri', async () => {
+  const {createDriveWorker, isOriginAllowed} = await worker;
+  assert.equal(isOriginAllowed(null), false, 'missing Origin is not treated as allowlisted');
+  assert.equal(isOriginAllowed(''), false);
+
+  let upstreamCalls = 0;
+  const app = createDriveWorker(async () => {
+    upstreamCalls++;
+    return new Response(JSON.stringify({access_token: 'ok-tok', expires_in: 3600}), {
+      status: 200, headers: {'Content-Type': 'application/json'},
+    });
+  });
+
+  const envFull = {GOOGLE_CLIENT_ID: 'cid-1', GOOGLE_CLIENT_SECRET: 'sec-1', SESSION_SECRET: 'sess-1'};
+  for (const ep of ['/auth/exchange', '/auth/refresh', '/auth/revoke']) {
+    const res = await app.fetch(new Request('https://worker.test' + ep, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({code: 'c', sessionToken: 's'}),
+    }), envFull);
+    assert.equal(res.status, 403, ep + ' must reject missing Origin');
+    assert.equal((await res.json()).error, 'forbiddenOrigin');
+  }
+
+  const originHeaders = {'Content-Type': 'application/json', Origin: 'https://krgame00.github.io'};
+  const envNoSessionSecret = {GOOGLE_CLIENT_ID: 'cid-1', GOOGLE_CLIENT_SECRET: 'sec-1'};
+  for (const ep of ['/auth/exchange', '/auth/refresh']) {
+    const res = await app.fetch(new Request('https://worker.test' + ep, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({code: 'c', sessionToken: 'gdv1.a.b'}),
+    }), envNoSessionSecret);
+    assert.equal(res.status, 503, ep + ' must fail closed without SESSION_SECRET');
+    assert.equal((await res.json()).error, 'authNotConfigured');
+  }
+
+  const badRedirect = await app.fetch(new Request('https://worker.test/auth/exchange', {
+    method: 'POST',
+    headers: originHeaders,
+    body: JSON.stringify({code: 'c', redirectUri: 'https://evil.example/cb'}),
+  }), envFull);
+  assert.equal(badRedirect.status, 400);
+  assert.equal((await badRedirect.json()).error, 'invalidRedirectUri');
+  assert.equal(upstreamCalls, 0, 'disallowed redirectUri must not hit Google OAuth');
+
+  const okRedirect = await app.fetch(new Request('https://worker.test/auth/exchange', {
+    method: 'POST',
+    headers: originHeaders,
+    body: JSON.stringify({code: 'c', redirectUri: 'https://krgame00.github.io/Google-Drive-File-Viewer-/'}),
+  }), envFull);
+  assert.equal(okRedirect.status, 200);
+  assert.equal(upstreamCalls, 1);
+
+  const okPostmessage = await app.fetch(new Request('https://worker.test/auth/exchange', {
+    method: 'POST',
+    headers: originHeaders,
+    body: JSON.stringify({code: 'c', redirectUri: 'postmessage'}),
+  }), envFull);
+  assert.equal(okPostmessage.status, 200);
+  assert.equal(upstreamCalls, 2);
+});
+
+test('public media GET without Origin still succeeds for video tags and VLC', async () => {
+  const {createDriveWorker} = await worker;
+  const app = createDriveWorker(async () => new Response('data', {
+    status: 206,
+    headers: {'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-3/10'},
+  }));
+  const res = await app.fetch(new Request('https://worker.test/?id=publicNoOrigin1', {
+    headers: {Range: 'bytes=0-3'},
+  }));
+  assert.equal(res.status, 206);
+  assert.equal(await res.text(), 'data');
 });

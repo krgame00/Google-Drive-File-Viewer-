@@ -1,4 +1,4 @@
-import pathlib, re, json, time, sys
+import os, pathlib, re, json, time, sys
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if hasattr(sys.stderr, "reconfigure"):
@@ -15,7 +15,8 @@ MEGA_MAP = json.loads((ROOT / "reports/drive_mega_map.json").read_text(encoding=
 m = re.search(r"const XBEP_COLLECTION = (\[.*?\]);", DATA_FILE.read_text(encoding="utf-8"), flags=re.DOTALL)
 COLL = json.loads(m.group(1))
 IDS = [c["id"] for c in COLL]
-print(f"Drive check {len(IDS)} ids key {API_KEY[:12]}...")
+key_source = "env" if (os.environ.get("GDRIVE_API_KEY", "").strip() or os.environ.get("GOOGLE_DRIVE_API_KEY", "").strip()) else "app-default"
+print(f"Drive check {len(IDS)} ids (key source: {key_source})")
 
 def check_drive(ids, api_key):
     import concurrent.futures, time

@@ -440,7 +440,22 @@ async function headStoreStats() {
     return {bytes: bytes, count: count};
   } catch (_) { return null; }
 }
+function isTrustedMessageSource(source) {
+  if (!source || typeof source.url !== 'string') return false;
+  try {
+    const scope = self.registration && self.registration.scope;
+    if (!scope) return false;
+    const srcUrl = new URL(source.url);
+    const scopeUrl = new URL(scope);
+    const scopePath = scopeUrl.pathname.endsWith('/') ? scopeUrl.pathname : scopeUrl.pathname + '/';
+    return srcUrl.origin === scopeUrl.origin &&
+      (srcUrl.pathname === scopeUrl.pathname || srcUrl.pathname.startsWith(scopePath));
+  } catch (_) {
+    return false;
+  }
+}
 self.addEventListener('message', event => {
+  if (!isTrustedMessageSource(event.source)) return;
   const data = event.data;
   if (!data) return;
   const port = event.ports && event.ports[0];

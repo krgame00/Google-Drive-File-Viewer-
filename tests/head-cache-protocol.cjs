@@ -63,11 +63,11 @@ function setup({reply = null, cachesMock = null, fetchImpl = null} = {}) {
     await Promise.allSettled(waited);
     return res;
   };
-  const dispatchMessage = async (data, expectReplies = 0) => {
+  const dispatchMessage = async (data, expectReplies = 0, source = theClient) => {
     const channel = new MessageChannel(); const replies = [];
     channel.port1.onmessage = e => replies.push(JSON.parse(JSON.stringify(e.data)));
     const waited = [];
-    events.message({data, ports: [channel.port2], waitUntil(p) { waited.push(p); }});
+    events.message({source, data, ports: [channel.port2], waitUntil(p) { waited.push(p); }});
     await Promise.allSettled(waited);
     await new Promise(resolve => {
       const started = Date.now();
@@ -188,4 +188,46 @@ test('video-cache browserStore never validates or sweeps foreign prefixes', asyn
     if (previousWindow === undefined) delete global.window; else global.window = previousWindow;
     delete require.cache[require.resolve('../video-cache.js')];
   }
+});
+
+test('SW message listener rejects untrusted, cross-origin, out-of-scope, and prefix-collision sources', async () => {
+  const app = setup({reply: fullReply});
+  const firstRes = await app.request();
+  const body = await firstRes.text();
+  assert.equal(app.caches.stores.get(HEAD_STORE).size, 2);
+  const callsBefore = app.calls.length;
+
+  const badSources = [
+    null,
+    {url: 'https://evil.example/app/index.html'},
+    {url: 'https://example.com/other/index.html'},
+    {url: 'https://example.com/app-evil/index.html'},
+  ];
+
+  for (const badSource of badSources) {
+    assert.deepEqual(await app.dispatchMessage(protocol.headStatsRequest('s1'), 0, badSource), []);
+    assert.deepEqual(await app.dispatchMessage(protocol.headClearRequest('c1'), 0, badSource), []);
+    await app.dispatchMessage({type: 'drive-stream-bypass-head'}, 0, badSource);
+    await app.dispatchMessage({
+      type: 'drive-stream-prefetch',
+      id: 'evilFile',
+      token: 'tok',
+      scope: 'account:t@example.com',
+      size: TOTAL,
+      modifiedTime: '',
+      heads: true
+    }, 0, badSource);
+  }
+
+  assert.equal(app.caches.stores.get(HEAD_STORE).size, 2, 'untrusted sources must not clear head cache');
+  assert.equal(app.calls.length, callsBefore, 'untrusted prefetch must not fetch upstream');
+
+  const serveAgain = await app.request();
+  assert.equal(serveAgain.status, 206);
+  assert.equal(serveAgain.headers.get('Content-Range'), 'bytes 0-47/' + TOTAL);
+  assert.equal(await serveAgain.text(), body, 'untrusted bypass message must not disable head cache');
+  assert.ok(
+    app.calls.slice(callsBefore).every(c => c.options.headers.get('Range') !== 'bytes=0-16777215'),
+    'head cache still served without refetching the opening chunk'
+  );
 });

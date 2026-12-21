@@ -263,7 +263,7 @@ function createVideoCenter(app) {
   // SW_SCRIPT_REV must be bumped whenever drive-stream-sw.js changes: the
   // registration URL carries it so a fresh release never races a poisoned
   // CDN edge cache of the un-versioned script URL.
-  const SW_SCRIPT_REV = '20261121-r1';
+  const SW_SCRIPT_REV = '20261222-r1';
   if (nav && 'serviceWorker' in nav && loc && URLCtor) {
     const streamSwScript = new URLCtor('drive-stream-sw.js?v=' + SW_SCRIPT_REV, loc.href).href;
     nav.serviceWorker.addEventListener('message', function (event) {

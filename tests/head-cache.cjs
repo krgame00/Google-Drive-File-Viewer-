@@ -63,7 +63,7 @@ function setup({reply = null, cachesMock = null, fetchImpl = null} = {}) {
     const channel = new MessageChannel(); const replies = [];
     channel.port1.onmessage = e => replies.push(JSON.parse(JSON.stringify(e.data)));
     const waited = [];
-    events.message({data, ports: [channel.port2], waitUntil(p) { waited.push(p); }});
+    events.message({source: theClient, data, ports: [channel.port2], waitUntil(p) { waited.push(p); }});
     await Promise.allSettled(waited);
     // Port message delivery takes a few loop turns (varies by Node version);
     // poll for the expected replies instead of guessing a fixed delay.
@@ -75,7 +75,7 @@ function setup({reply = null, cachesMock = null, fetchImpl = null} = {}) {
     channel.port1.close(); try { channel.port2.close(); } catch (_) {}
     return replies;
   };
-  return {request, dispatchMessage, calls, errors, ctx, events, caches: cachesInstance};
+  return {request, dispatchMessage, calls, errors, ctx, events, caches: cachesInstance, client: theClient};
 }
 
 const fullReply = {token: 'tok', scope: 'account:t@example.com', size: TOTAL, modifiedTime: '2026-01-01T00:00:00Z', heads: true};
@@ -197,8 +197,8 @@ test('a slow in-flight prefetch is not duplicated', async () => {
   const firstReplies = [], secondReplies = [];
   firstPort.port1.onmessage = e => firstReplies.push(e.data);
   secondPort.port1.onmessage = e => secondReplies.push(e.data);
-  app.events.message({data: message, ports: [firstPort.port2], waitUntil() {}});
-  app.events.message({data: message, ports: [secondPort.port2], waitUntil() {}});
+  app.events.message({source: app.client, data: message, ports: [firstPort.port2], waitUntil() {}});
+  app.events.message({source: app.client, data: message, ports: [secondPort.port2], waitUntil() {}});
   await new Promise(r => setTimeout(r, 10));
   gate.resolve();
   await new Promise(r => setTimeout(r, 20));

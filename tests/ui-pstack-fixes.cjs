@@ -208,7 +208,7 @@ test('manifest.webmanifest and index.html PWA tags ship valid PNG icons, GitHub 
   assert.equal(html.includes('content="black-translucent"'), false, 'avoid black-translucent overlap without body safe-area-inset-top');
   assert.match(html, /src="app-core\.js\?v=20261206-r12"/);
   assert.match(html, /src="video-library\.js\?v=20261206-r4"/);
-  assert.match(html, /src="drive-explorer\.js\?v=20261214-r1"/);
+  assert.match(html, /src="drive-explorer\.js\?v=20261222-r1"/);
   assert.match(html, /src="media-lightbox\.js\?v=20261206-r6"/);
   assert.match(html, /src="collections-(?:data|alive)\.js\?v=\d{8}-r\d+"/);
 });

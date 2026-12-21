@@ -55,6 +55,12 @@
     return url.replace(/=s220(?=(?:$|[?&-]))/, "=s" + target);
   }
 
+  function sanitizeThumbUrl(url) {
+    const s = String(url || "").trim();
+    if (!/^(?:https?:\/\/|data:image\/)/i.test(s)) return "";
+    return s.replace(/[<>&"']/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
   function invalidateFolderCache(folderId) {
     if (!folderId) {
       folderRamCache.clear();
@@ -264,12 +270,30 @@
 
       const WORKER_AUTH_BASE = 'https://google-drive-file-viewer.missnlpp9.workers.dev';
       const WORKER_SESSION_KEY = 'gdv_auth_session';
+      const WORKER_RETRY_BASE_MS = 15000;
+      const WORKER_RETRY_MAX_MS = 300000;
       let workerRefreshTimer = null;
+      let workerRefreshFailures = 0;
 
       function scheduleWorkerAutoRefresh(expiresInSec) {
         if (workerRefreshTimer) { clearTimeout(workerRefreshTimer); workerRefreshTimer = null; }
         if (!lsGet(WORKER_SESSION_KEY) || typeof fetch !== 'function') return;
         const waitMs = Math.max(60000, ((Number(expiresInSec) || 3600) - 300) * 1000);
+        workerRefreshTimer = setTimeout(function () {
+          workerRefreshTimer = null;
+          refreshWorkerSession();
+        }, waitMs);
+      }
+
+      function scheduleWorkerRetryRefresh(overrideDelayMs) {
+        if (workerRefreshTimer) { clearTimeout(workerRefreshTimer); workerRefreshTimer = null; }
+        if (!lsGet(WORKER_SESSION_KEY) || typeof fetch !== 'function') return;
+        workerRefreshFailures += 1;
+        const exp = Math.min(workerRefreshFailures - 1, 5);
+        const computedMs = Math.min(WORKER_RETRY_MAX_MS, WORKER_RETRY_BASE_MS * Math.pow(2, exp));
+        const waitMs = (Number.isFinite(overrideDelayMs) && overrideDelayMs > 0)
+          ? Math.max(computedMs, Math.min(WORKER_RETRY_MAX_MS, Math.max(WORKER_RETRY_BASE_MS, overrideDelayMs)))
+          : computedMs;
         workerRefreshTimer = setTimeout(function () {
           workerRefreshTimer = null;
           refreshWorkerSession();
@@ -287,23 +311,37 @@
             cache: 'no-store'
           });
           if (res.status === 401) {
+            if (workerRefreshTimer) { clearTimeout(workerRefreshTimer); workerRefreshTimer = null; }
+            workerRefreshFailures = 0;
             lsRemove(WORKER_SESSION_KEY);
+            finishTokenRequest(null);
             return null;
           }
-          if (!res.ok) return null;
+          if (!res.ok) {
+            const retryAfterMs = res.headers && typeof res.headers.get === 'function'
+              ? Number(res.headers.get('Retry-After')) * 1000
+              : NaN;
+            scheduleWorkerRetryRefresh(retryAfterMs);
+            return null;
+          }
           const data = await res.json();
           if (data && data.sessionToken) lsSet(WORKER_SESSION_KEY, data.sessionToken);
           if (data && data.access_token) {
+            workerRefreshFailures = 0;
             finishTokenRequest({ access_token: data.access_token, expires_in: data.expires_in || 3600 });
             scheduleWorkerAutoRefresh(data.expires_in || 3600);
             return data.access_token;
           }
-        } catch (_) {}
+          scheduleWorkerRetryRefresh();
+        } catch (_) {
+          scheduleWorkerRetryRefresh();
+        }
         return null;
       }
 
       function revokeWorkerSession() {
         if (workerRefreshTimer) { clearTimeout(workerRefreshTimer); workerRefreshTimer = null; }
+        workerRefreshFailures = 0;
         const sessionToken = lsGet(WORKER_SESSION_KEY);
         lsRemove(WORKER_SESSION_KEY);
         if (sessionToken && typeof fetch === 'function') {
@@ -677,17 +715,20 @@
           const open = document.createElement("button");
           open.type = "button";
           open.className = "resume-btn";
-          const safeName = (item.name || "").replace(/[<>&"]/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[s]));
+          const safeName = (item.name || "").replace(/[<>&"']/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[s]));
           const savedCover = readPersonalData().covers.find(x => x.id === item.id);
           const coverFileId = savedCover ? savedCover.fileId : null;
-          const cachedThumb = coverFileId ? ((function () {
+          const rawCachedThumb = coverFileId ? (function () {
             if (typeof mediaThumbs !== "undefined" && mediaThumbs && mediaThumbs[coverFileId]) return mediaThumbs[coverFileId];
             try { return localStorage.getItem("gdv_thumb_" + coverFileId); } catch (_) { return null; }
-          })() || ("https://drive.google.com/thumbnail?id=" + encodeURIComponent(coverFileId) + "&sz=w320")) : null;
+          })() : null;
+          const safeThumbUrl = coverFileId
+            ? (sanitizeThumbUrl(rawCachedThumb) || sanitizeThumbUrl("https://drive.google.com/thumbnail?id=" + encodeURIComponent(coverFileId) + "&sz=w320"))
+            : "";
 
           open.innerHTML = `
-            <div class="resume-thumb-box is-folder${cachedThumb ? ' has-thumb' : ''}" aria-hidden="true">
-              ${cachedThumb ? `<img class="resume-thumb-img loaded" src="${cachedThumb}" alt="" loading="lazy" onerror="this.style.display='none';this.parentElement.classList.remove('has-thumb')" />` : ''}
+            <div class="resume-thumb-box is-folder${safeThumbUrl ? ' has-thumb' : ''}" aria-hidden="true">
+              ${safeThumbUrl ? `<img class="resume-thumb-img loaded" src="${safeThumbUrl}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';this.parentElement.classList.remove('has-thumb')" />` : ''}
               <span class="resume-play-glyph">📁</span>
             </div>
             <div class="resume-info">
@@ -1428,8 +1469,8 @@
           const dataType = fileTypeOf(f);
           let thumbHtml = genericIconSvg(iconKind);
           if (f.thumbnailLink && !isFolder) {
-            const cardThumb = upgradeDriveThumbUrl(f.thumbnailLink, 480);
-            thumbHtml += '<img class="thumb-img" src="' + escapeAttr(cardThumb) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'" />';
+            const cardThumb = sanitizeThumbUrl(upgradeDriveThumbUrl(f.thumbnailLink, 480));
+            if (cardThumb) thumbHtml += '<img class="thumb-img" src="' + cardThumb + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'" />';
           }
           const ext = fileExt(f.name);
           const badgeText = isFolder ? "Folder" : kind !== "file" ? kind : iconKind === "pdf" ? "PDF" : (ext || "file");

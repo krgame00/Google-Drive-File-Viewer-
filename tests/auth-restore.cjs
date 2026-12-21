@@ -214,5 +214,117 @@ assert.equal(lightboxClosed, 1, 'lightbox closed on sign out so private image/PD
 assert.deepEqual(deletedCaches, ['gdv-media-v1'], 'MEDIA_CACHE deleted on sign out so private cached blobs do not persist');
 assert.equal(sessionStoreSignOut.size, 0, 'sessionStorage token and profile wiped on sign out');
 
+// Worker auto-refresh retry backoff and 401 gdv-auth notification
+const { loadDriveExplorerApi } = require('./helpers/load-drive-explorer-api.cjs');
+const prevSetTimeout = global.setTimeout;
+const prevClearTimeout = global.clearTimeout;
+const prevCustomEvent = global.CustomEvent;
+try {
+  let nextTimerId = 1;
+  const timers = new Map();
+  const authEvents = [];
+  const workerStore = new Map([['gdv_auth_session', 'sealed-tok-1']]);
+  const workerSession = new Map();
+  let fetchResponder = async () => ({ status: 503, ok: false, headers: { get: () => null } });
+
+  global.setTimeout = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  global.clearTimeout = (id) => { timers.delete(id); };
+  global.CustomEvent = function (type, init) { this.type = type; this.detail = init && init.detail; };
+
+  const workerWin = {
+    dispatchEvent(ev) { authEvents.push(ev); }
+  };
+  const workerBridge = {
+    window: workerWin,
+    clientId: 'cid-worker',
+    accessToken: 'existing-tok',
+    tokenExpiry: Date.now() + 3600000,
+    userProfile: { email: 'user@example.com' },
+    tokenClient: null,
+    tokenResolver: null,
+    userInfo: { innerHTML: '' },
+    authBtnText: { textContent: '' },
+    escapeHtml: (s) => String(s || ''),
+    escapeAttr: (s) => String(s || ''),
+    lsGet: (k) => workerStore.get(k),
+    lsSet: (k, v) => workerStore.set(k, v),
+    lsRemove: (k) => workerStore.delete(k),
+    sessionStorage: {
+      getItem: (k) => workerSession.has(k) ? workerSession.get(k) : null,
+      setItem: (k, v) => workerSession.set(k, String(v)),
+      removeItem: (k) => workerSession.delete(k)
+    },
+    fetch: (url, ...rest) => String(url).includes('/userinfo')
+      ? Promise.resolve({ ok: false, status: 404 })
+      : fetchResponder(url, ...rest)
+  };
+  const workerApi = loadDriveExplorerApi(workerBridge);
+
+  // 503 keeps session and schedules 15s retry
+  assert.equal(await workerApi.refreshWorkerSession(), null);
+  assert.equal(workerStore.get('gdv_auth_session'), 'sealed-tok-1', 'transient 503 must keep gdv_auth_session');
+  assert.equal(timers.size, 1, '503 schedules a retry timer');
+  let [t1Id, t1] = [...timers.entries()][0];
+  assert.equal(t1.ms, 15000, 'first retry waits 15s');
+
+  // 429 with Retry-After honors server backoff and keeps session
+  timers.delete(t1Id);
+  fetchResponder = async () => ({ status: 429, ok: false, headers: { get: (h) => h === 'Retry-After' ? '45' : null } });
+  assert.equal(await workerApi.refreshWorkerSession(), null);
+  assert.equal(workerStore.get('gdv_auth_session'), 'sealed-tok-1', '429 must keep gdv_auth_session');
+  assert.equal(timers.size, 1, '429 schedules a retry timer');
+  let [t2Id, t2] = [...timers.entries()][0];
+  assert.equal(t2.ms, 45000, 'Retry-After=45s honored');
+
+  // Network throw keeps session and backs off further
+  timers.delete(t2Id);
+  fetchResponder = async () => { throw new Error('offline'); };
+  assert.equal(await workerApi.refreshWorkerSession(), null);
+  assert.equal(workerStore.get('gdv_auth_session'), 'sealed-tok-1', 'network failure must keep gdv_auth_session');
+  assert.equal(timers.size, 1, 'network failure schedules retry');
+  let [t3Id, t3] = [...timers.entries()][0];
+  assert.equal(t3.ms, 60000, 'third consecutive failure backs off to 60s');
+
+  // Success resets failure count and schedules normal auto-refresh
+  timers.delete(t3Id);
+  fetchResponder = async () => ({
+    status: 200,
+    ok: true,
+    json: async () => ({ access_token: 'fresh-tok', expires_in: 3600, sessionToken: 'sealed-tok-2' })
+  });
+  assert.equal(await workerApi.refreshWorkerSession(), 'fresh-tok');
+  assert.equal(workerStore.get('gdv_auth_session'), 'sealed-tok-2', 'rotated sessionToken persisted');
+  assert.equal(workerBridge.accessToken, 'fresh-tok');
+  assert.equal(workerBridge.authBtnText.textContent, 'ออกจากระบบ', '200 updates auth UI to signed in');
+  assert.equal(timers.size, 1);
+  assert.equal([...timers.values()][0].ms, 3300000, 'normal auto-refresh scheduled for expires_in - 300s');
+
+  // Failure after success restarts backoff at 15s (proving failure counter reset)
+  timers.clear();
+  fetchResponder = async () => ({ status: 500, ok: false, headers: { get: () => null } });
+  assert.equal(await workerApi.refreshWorkerSession(), null);
+  assert.equal([...timers.values()][0].ms, 15000, 'failure counter reset after successful refresh');
+
+  // 401 wipes session, clears auth state, emits gdv-auth signedIn:false, and cancels retry timers
+  authEvents.length = 0;
+  fetchResponder = async () => ({ status: 401, ok: false, headers: { get: () => null } });
+  assert.equal(await workerApi.refreshWorkerSession(), null);
+  assert.equal(workerStore.has('gdv_auth_session'), false, '401 removes gdv_auth_session');
+  assert.equal(workerBridge.accessToken, null, '401 clears accessToken');
+  assert.equal(timers.size, 0, '401 must not schedule retry timer');
+  assert.notEqual(workerBridge.authBtnText.textContent, 'ออกจากระบบ', '401 updates auth UI to signed out');
+  assert.equal(authEvents.length, 1, '401 dispatches gdv-auth event');
+  assert.equal(authEvents[0].type, 'gdv-auth');
+  assert.equal(authEvents[0].detail.signedIn, false);
+} finally {
+  global.setTimeout = prevSetTimeout;
+  global.clearTimeout = prevClearTimeout;
+  if (prevCustomEvent === undefined) delete global.CustomEvent; else global.CustomEvent = prevCustomEvent;
+}
+
 console.log('PASS silent redirect boot, fragment intake, loop guard, popup fallback, reuse consent, memory-only token and error cleanup');
 })().catch(e=>{console.error(e);process.exitCode=1});

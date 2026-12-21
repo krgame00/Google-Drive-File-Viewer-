@@ -1,5 +1,5 @@
 // Public files only. Never forward an account token or Google cookies.
-export const WORKER_REVISION = '2026-11-21-r3';
+export const WORKER_REVISION = '2026-12-22-r1';
 export const DEFAULT_ALLOWED_ORIGINS = [
   'https://krgame00.github.io',
   'http://localhost',
@@ -8,7 +8,7 @@ export const DEFAULT_ALLOWED_ORIGINS = [
 const EDGE_CACHE_TTL_SECONDS = 14400; // 4 hours for immutable public Drive chunks
 const BASE_CORS = {
   'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS, POST',
-  'Access-Control-Allow-Headers': 'Range, Content-Type',
+  'Access-Control-Allow-Headers': 'Range, Content-Type, Authorization, X-GDV-Telemetry-Token',
   'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, X-GDV-Worker-Rev, X-GDV-Cache',
   'Cross-Origin-Resource-Policy': 'cross-origin',
   'Cache-Control': 'no-store',
@@ -26,12 +26,23 @@ export function parseAllowedOrigins(raw) {
   return DEFAULT_ALLOWED_ORIGINS;
 }
 export function isOriginAllowed(origin, allowedOrigins = DEFAULT_ALLOWED_ORIGINS) {
-  if (!origin) return true;
+  if (!origin) return false;
   for (const entry of allowedOrigins) {
     if (entry === '*' || origin === entry) return true;
     if ((entry === 'http://localhost' || entry === 'http://127.0.0.1') && origin.startsWith(entry + ':')) return true;
   }
   return false;
+}
+function isRedirectUriAllowed(redirectUri, allowedOrigins = DEFAULT_ALLOWED_ORIGINS) {
+  if (redirectUri === 'postmessage') return true;
+  try {
+    const parsed = new URL(redirectUri);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const explicitAllowed = allowedOrigins.filter(entry => entry !== '*');
+    return isOriginAllowed(parsed.origin, explicitAllowed);
+  } catch (_) {
+    return false;
+  }
 }
 function applyOriginCors(response, origin) {
   if (!origin) return response;
@@ -89,21 +100,36 @@ async function unsealSessionToken(token, secret) {
     return null;
   }
 }
-async function handleAuth(request, env, fetchImpl) {
-  if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
-  if (request.method !== 'POST') return jsonError(405, 'methodNotAllowed');
+async function timingSafeTokenEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  const wc = await getWebCrypto();
+  const enc = new TextEncoder();
+  const [da, db] = await Promise.all([
+    wc.subtle.digest('SHA-256', enc.encode(a)),
+    wc.subtle.digest('SHA-256', enc.encode(b)),
+  ]);
+  const ba = new Uint8Array(da);
+  const bb = new Uint8Array(db);
+  let diff = 0;
+  for (let i = 0; i < ba.length; i++) diff |= ba[i] ^ bb[i];
+  return diff === 0;
+}
+async function handleAuth(request, env, fetchImpl, allowedOrigins = DEFAULT_ALLOWED_ORIGINS) {
+  if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: BASE_CORS});
+  if (request.method !== 'POST') return privateJsonError(405, 'methodNotAllowed');
   const clientId = env && env.GOOGLE_CLIENT_ID;
   const clientSecret = env && env.GOOGLE_CLIENT_SECRET;
-  const sealSecret = (env && env.SESSION_SECRET) || clientSecret;
-  if (!clientId || !clientSecret) return jsonError(503, 'authNotConfigured');
+  const sealSecret = env && env.SESSION_SECRET;
+  if (!clientId || !clientSecret || !sealSecret) return privateJsonError(503, 'authNotConfigured');
   let body = null;
-  try { body = await request.json(); } catch (_) { return jsonError(400, 'malformedJson'); }
+  try { body = await request.json(); } catch (_) { return privateJsonError(400, 'malformedJson'); }
   const pathname = new URL(request.url).pathname;
 
   if (pathname.endsWith('/auth/exchange')) {
     const code = body && typeof body.code === 'string' ? body.code.trim() : '';
     const redirectUri = body && typeof body.redirectUri === 'string' && body.redirectUri.trim() ? body.redirectUri.trim() : 'postmessage';
-    if (!code) return jsonError(400, 'missingAuthCode');
+    if (!code) return privateJsonError(400, 'missingAuthCode');
+    if (!isRedirectUriAllowed(redirectUri, allowedOrigins)) return privateJsonError(400, 'invalidRedirectUri');
     const params = new URLSearchParams({
       code,
       client_id: clientId,
@@ -118,20 +144,20 @@ async function handleAuth(request, env, fetchImpl) {
     });
     const data = await tokenRes.json().catch(() => ({}));
     if (!tokenRes.ok || !data.access_token) {
-      return jsonError(tokenRes.status === 400 ? 401 : 502, data.error || 'tokenExchangeFailed');
+      return privateJsonError(tokenRes.status === 400 ? 401 : 502, data.error || 'tokenExchangeFailed');
     }
     const sessionToken = data.refresh_token ? await sealSessionToken(data.refresh_token, sealSecret) : null;
-    return new Response(JSON.stringify({
+    return privateJson(200, {
       ok: true,
       access_token: data.access_token,
       expires_in: Number(data.expires_in) || 3600,
       sessionToken,
-    }), {status: 200, headers: {...cors, 'Content-Type': 'application/json; charset=utf-8'}});
+    });
   }
 
   if (pathname.endsWith('/auth/refresh')) {
     const refreshToken = await unsealSessionToken(body && body.sessionToken, sealSecret);
-    if (!refreshToken) return jsonError(401, 'invalidSession');
+    if (!refreshToken) return privateJsonError(401, 'invalidSession');
     const params = new URLSearchParams({
       refresh_token: refreshToken,
       client_id: clientId,
@@ -145,12 +171,12 @@ async function handleAuth(request, env, fetchImpl) {
     });
     const data = await tokenRes.json().catch(() => ({}));
     if (!tokenRes.ok || !data.access_token) {
-      return jsonError(tokenRes.status === 400 || tokenRes.status === 401 ? 401 : 502, data.error || 'tokenRefreshFailed');
+      return privateJsonError(tokenRes.status === 400 || tokenRes.status === 401 ? 401 : 502, data.error || 'tokenRefreshFailed');
     }
     const nextSession = data.refresh_token ? await sealSessionToken(data.refresh_token, sealSecret) : undefined;
     const out = {ok: true, access_token: data.access_token, expires_in: Number(data.expires_in) || 3600};
     if (nextSession) out.sessionToken = nextSession;
-    return new Response(JSON.stringify(out), {status: 200, headers: {...cors, 'Content-Type': 'application/json; charset=utf-8'}});
+    return privateJson(200, out);
   }
 
   if (pathname.endsWith('/auth/revoke')) {
@@ -158,11 +184,19 @@ async function handleAuth(request, env, fetchImpl) {
     if (refreshToken) {
       await fetchImpl('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(refreshToken), {method: 'POST'}).catch(() => {});
     }
-    return new Response(JSON.stringify({ok: true}), {status: 200, headers: {...cors, 'Content-Type': 'application/json; charset=utf-8'}});
+    return privateJson(200, {ok: true});
   }
 
-  return jsonError(404, 'unknownAuthEndpoint');
+  return privateJsonError(404, 'unknownAuthEndpoint');
 }
+const privateJsonError = (status, reason, extraHeaders = {}) => new Response(JSON.stringify({error: reason}), {
+  status,
+  headers: {...BASE_CORS, 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders},
+});
+const privateJson = (status, data, extraHeaders = {}) => new Response(JSON.stringify(data), {
+  status,
+  headers: {...BASE_CORS, 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders},
+});
 const jsonError = (status, reason) => new Response(JSON.stringify({error: reason}), {
   status, headers: {...cors, 'Content-Type': 'application/json; charset=utf-8'},
 });
@@ -406,9 +440,10 @@ async function createContinuousMediaResponse(id, firstResult, fileSize, signal, 
   headers.set('Accept-Ranges', 'bytes');
   return new Response(stream, {status: 206, headers});
 }
-// Recent telemetry error reports stored in isolate memory (up to 50 reports)
-const recentTelemetry = [];
 const MAX_TELEMETRY = 50;
+const DEFAULT_TELEMETRY_RATE_LIMIT_MAX = 20;
+const DEFAULT_TELEMETRY_RATE_LIMIT_WINDOW_MS = 60000;
+const DEFAULT_TELEMETRY_MAX_BYTES = 8192;
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, function (c) {
@@ -416,13 +451,62 @@ function escapeHtml(str) {
   });
 }
 
-async function handleTelemetry(request) {
-  if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
+function checkTelemetryRateLimit(request, state) {
+  const now = Date.now();
+  const windowMs = state.rateLimitWindowMs;
+  const maxRequests = state.rateLimitMax;
+  if (state.rateLimits.size > 500) {
+    for (const [key, entry] of state.rateLimits) {
+      if (now >= entry.resetAt) state.rateLimits.delete(key);
+    }
+    while (state.rateLimits.size > 500) {
+      state.rateLimits.delete(state.rateLimits.keys().next().value);
+    }
+  }
+  const clientKey = request.headers.get('CF-Connecting-IP')
+    || request.headers.get('X-Forwarded-For')
+    || request.headers.get('Origin')
+    || 'anon';
+  let bucket = state.rateLimits.get(clientKey);
+  if (!bucket || now >= bucket.resetAt) {
+    bucket = {count: 0, resetAt: now + windowMs};
+    state.rateLimits.set(clientKey, bucket);
+  }
+  bucket.count += 1;
+  if (bucket.count > maxRequests) {
+    return Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+  }
+  return 0;
+}
+
+function extractTelemetryToken(request) {
+  const auth = request.headers.get('Authorization') || '';
+  const bearer = /^Bearer\s+(.+)$/i.exec(auth);
+  if (bearer && bearer[1].trim()) return bearer[1].trim();
+  const headerToken = request.headers.get('X-GDV-Telemetry-Token');
+  return headerToken && headerToken.trim() ? headerToken.trim() : '';
+}
+
+async function handleTelemetry(request, env, state) {
+  if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: BASE_CORS});
   const url = new URL(request.url);
   if (request.method === 'POST') {
+    const retryAfterSec = checkTelemetryRateLimit(request, state);
+    if (retryAfterSec > 0) {
+      return privateJsonError(429, 'rateLimited', {'Retry-After': String(retryAfterSec)});
+    }
+    const declaredLength = request.headers.get('Content-Length');
+    if (declaredLength !== null && Number.isFinite(Number(declaredLength)) && Number(declaredLength) > state.maxBytes) {
+      return privateJsonError(413, 'payloadTooLarge');
+    }
+    let raw = '';
+    try { raw = await request.text(); } catch (_) { return privateJsonError(400, 'malformedJson'); }
+    if (new TextEncoder().encode(raw).byteLength > state.maxBytes) {
+      return privateJsonError(413, 'payloadTooLarge');
+    }
     let body = null;
-    try { body = await request.json(); } catch (_) { return jsonError(400, 'malformedJson'); }
-    if (!body || typeof body !== 'object') return jsonError(400, 'invalidTelemetryPayload');
+    try { body = JSON.parse(raw); } catch (_) { return privateJsonError(400, 'malformedJson'); }
+    if (!body || typeof body !== 'object') return privateJsonError(400, 'invalidTelemetryPayload');
     const entry = {
       receivedAt: new Date().toISOString(),
       fileId: String(body.fileId || '').slice(0, 100),
@@ -433,8 +517,8 @@ async function handleTelemetry(request) {
       env: String(body.env || '').slice(0, 300),
       timestamp: String(body.timestamp || '').slice(0, 40)
     };
-    recentTelemetry.unshift(entry);
-    if (recentTelemetry.length > MAX_TELEMETRY) recentTelemetry.pop();
+    state.recentTelemetry.unshift(entry);
+    if (state.recentTelemetry.length > MAX_TELEMETRY) state.recentTelemetry.pop();
     try {
       console.log('[GDV-TELEMETRY]', JSON.stringify({
         fileId: entry.fileId,
@@ -443,45 +527,52 @@ async function handleTelemetry(request) {
         time: entry.receivedAt
       }));
     } catch (_) {}
-    return new Response(JSON.stringify({ok: true, stored: recentTelemetry.length}), {
-      status: 200,
-      headers: {...cors, 'Content-Type': 'application/json; charset=utf-8'}
-    });
+    return privateJson(200, {ok: true, stored: state.recentTelemetry.length});
   }
   if (request.method === 'GET') {
+    const expectedToken = env && typeof env.TELEMETRY_ADMIN_TOKEN === 'string' ? env.TELEMETRY_ADMIN_TOKEN.trim() : '';
+    if (!expectedToken) return privateJsonError(503, 'telemetryAuthNotConfigured');
+    const providedToken = extractTelemetryToken(request);
+    if (!(await timingSafeTokenEqual(providedToken, expectedToken))) {
+      return privateJsonError(401, 'unauthorized', {'WWW-Authenticate': 'Bearer realm="telemetry"'});
+    }
     const accept = request.headers.get('Accept') || '';
     if (url.searchParams.get('format') === 'html' || (accept.includes('text/html') && !url.searchParams.has('format'))) {
-      const rows = recentTelemetry.map(function (r, i) {
+      const rows = state.recentTelemetry.map(function (r, i) {
         return '<tr><td>' + (i + 1) + '</td><td>' + escapeHtml(r.receivedAt) + '</td><td><code>' + escapeHtml(r.fileId) + '</code></td><td>' + escapeHtml(r.title) + '</td><td><strong style="color:#f7768e">' + escapeHtml(r.error) + '</strong> ' + (r.detail ? '(' + escapeHtml(r.detail) + ')' : '') + '</td><td>' + escapeHtml(r.env) + '</td></tr>';
       }).join('');
-      const html = '<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>GDV Video Telemetry</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:system-ui,-apple-system,sans-serif;margin:24px;background:#1a1b26;color:#c0caf5}h1{font-size:18px;color:#7aa2f7}table{width:100%;border-collapse:collapse;font-size:13px;margin-top:16px}th,td{padding:8px 12px;border:1px solid #414868;text-align:left}th{background:#24283b;color:#bb9af7}tr:hover{background:#24283b}code{background:#24283b;padding:2px 6px;border-radius:4px;color:#7dcfff}</style></head><body><h1>GDV Video Telemetry — รายงานข้อผิดพลาด (' + recentTelemetry.length + '/' + MAX_TELEMETRY + ')</h1>' + (recentTelemetry.length ? '<table><thead><tr><th>#</th><th>เวลาบันทึก</th><th>File ID</th><th>ชื่อไฟล์</th><th>ข้อผิดพลาด</th><th>สภาพแวดล้อม</th></tr></thead><tbody>' + rows + '</tbody></table>' : '<p style="color:#565f89;margin-top:16px">ยังไม่มีรายงานข้อผิดพลาด</p>') + '</body></html>';
+      const html = '<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>GDV Video Telemetry</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:system-ui,-apple-system,sans-serif;margin:24px;background:#1a1b26;color:#c0caf5}h1{font-size:18px;color:#7aa2f7}table{width:100%;border-collapse:collapse;font-size:13px;margin-top:16px}th,td{padding:8px 12px;border:1px solid #414868;text-align:left}th{background:#24283b;color:#bb9af7}tr:hover{background:#24283b}code{background:#24283b;padding:2px 6px;border-radius:4px;color:#7dcfff}</style></head><body><h1>GDV Video Telemetry — รายงานข้อผิดพลาด (' + state.recentTelemetry.length + '/' + MAX_TELEMETRY + ')</h1>' + (state.recentTelemetry.length ? '<table><thead><tr><th>#</th><th>เวลาบันทึก</th><th>File ID</th><th>ชื่อไฟล์</th><th>ข้อผิดพลาด</th><th>สภาพแวดล้อม</th></tr></thead><tbody>' + rows + '</tbody></table>' : '<p style="color:#565f89;margin-top:16px">ยังไม่มีรายงานข้อผิดพลาด</p>') + '</body></html>';
       return new Response(html, {
         status: 200,
-        headers: {...cors, 'Content-Type': 'text/html; charset=utf-8'}
+        headers: {...BASE_CORS, 'Referrer-Policy': 'no-referrer', 'Content-Type': 'text/html; charset=utf-8'}
       });
     }
-    return new Response(JSON.stringify({ok: true, total: recentTelemetry.length, reports: recentTelemetry}), {
-      status: 200,
-      headers: {...cors, 'Content-Type': 'application/json; charset=utf-8'}
-    });
+    return privateJson(200, {ok: true, total: state.recentTelemetry.length, reports: state.recentTelemetry}, {'Referrer-Policy': 'no-referrer'});
   }
-  return jsonError(405, 'methodNotAllowed');
+  return privateJsonError(405, 'methodNotAllowed');
 }
 
 export function createDriveWorker(fetchImpl = fetch, options = {}) {
+  const telemetryState = {
+    recentTelemetry: [],
+    rateLimits: new Map(),
+    rateLimitMax: Number(options.telemetryRateLimitMax) > 0 ? Number(options.telemetryRateLimitMax) : DEFAULT_TELEMETRY_RATE_LIMIT_MAX,
+    rateLimitWindowMs: Number(options.telemetryRateLimitWindowMs) > 0 ? Number(options.telemetryRateLimitWindowMs) : DEFAULT_TELEMETRY_RATE_LIMIT_WINDOW_MS,
+    maxBytes: Number(options.telemetryMaxBytes) > 0 ? Number(options.telemetryMaxBytes) : DEFAULT_TELEMETRY_MAX_BYTES,
+  };
   const resolveEdgeCache = () => {
     if (options && 'cache' in options) return options.cache;
     return (typeof caches !== 'undefined' && caches && caches.default) ? caches.default : null;
   };
-  async function handleRequest(request, env, ctx) {
-    if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
+  async function handleRequest(request, env, ctx, allowedOrigins = DEFAULT_ALLOWED_ORIGINS) {
     const url = new URL(request.url);
     if (url.pathname.includes('/auth/')) {
-      return handleAuth(request, env, fetchImpl);
+      return handleAuth(request, env, fetchImpl, allowedOrigins);
     }
     if (url.pathname === '/telemetry' || url.pathname.endsWith('/telemetry') || url.searchParams.has('telemetry')) {
-      return handleTelemetry(request);
+      return handleTelemetry(request, env, telemetryState);
     }
+    if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
     if (!['GET', 'HEAD'].includes(request.method)) return jsonError(405, 'methodNotAllowed');
     const id = url.searchParams.get('id');
     if (!id || !/^[\w-]{1,200}$/.test(id)) return jsonError(400, 'invalidFileId');
@@ -642,13 +733,17 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
   return {async fetch(request, env, ctx) {
     const origin = request.headers.get('Origin');
     const allowedOrigins = parseAllowedOrigins((env && env.ALLOWED_ORIGINS) || options.allowedOrigins);
-    if (origin && !isOriginAllowed(origin, allowedOrigins)) {
+    const url = new URL(request.url);
+    const isAuthPath = url.pathname.includes('/auth/');
+    const isTelemetryPath = url.pathname === '/telemetry' || url.pathname.endsWith('/telemetry') || url.searchParams.has('telemetry');
+    const requiresOrigin = isAuthPath || (isTelemetryPath && request.method !== 'GET');
+    if (requiresOrigin ? (!origin || !isOriginAllowed(origin, allowedOrigins)) : (origin && !isOriginAllowed(origin, allowedOrigins))) {
       return new Response(JSON.stringify({error: 'forbiddenOrigin'}), {
         status: 403,
         headers: {...BASE_CORS, 'Vary': 'Origin', 'Content-Type': 'application/json; charset=utf-8'},
       });
     }
-    const response = await handleRequest(request, env, ctx);
+    const response = await handleRequest(request, env, ctx, allowedOrigins);
     return applyOriginCors(response, origin);
   }};
 }
