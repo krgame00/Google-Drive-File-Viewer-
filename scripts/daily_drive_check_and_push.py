@@ -97,19 +97,7 @@ dead = len(coll) - alive
 print(f"\n[5/5] Final summary: Total={len(coll)} Alive={alive} Dead={dead}")
 
 
-def sh(cmd: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        cmd,
-        shell=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        cwd=str(ROOT),
-    )
-
-
-status = sh("git status --porcelain")
+status = run_proc(["git", "status", "--porcelain"])
 print("\nGit porcelain status:\n" + (status.stdout.strip() if status.stdout else "(clean)"))
 
 data_modified = any(
@@ -134,14 +122,14 @@ if data_modified:
     if NO_PUSH:
         print("Dry run / --no-push requested. Skipping git commit & push.")
     else:
-        sh("git add collections-data.js collections-alive.js collections-dead.js reports/drive_alive_report.json collections_merged.json index.html")
+        run_proc(["git", "add", "collections-data.js", "collections-alive.js", "collections-dead.js", "reports/drive_alive_report.json", "collections_merged.json", "index.html"])
         msg = f"chore: daily Drive alive {alive}/{len(coll)} (dead {dead})"
-        c = sh(f'git commit -m "{msg}"')
+        c = run_proc(["git", "commit", "-m", msg])
         print(c.stdout)
         if c.stderr:
             print(c.stderr, file=sys.stderr)
-        sh("git pull --rebase origin main")
-        p = sh("git push origin HEAD:main")
+        run_proc(["git", "pull", "--rebase", "origin", "main"])
+        p = run_proc(["git", "push", "origin", "HEAD:main"])
         print(p.stdout)
         if p.stderr:
             print(p.stderr, file=sys.stderr)

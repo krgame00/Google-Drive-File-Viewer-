@@ -1,5 +1,5 @@
 // Public files only. Never forward an account token or Google cookies.
-export const WORKER_REVISION = '2026-12-22-r1';
+export const WORKER_REVISION = '2026-12-22-r2';
 export const DEFAULT_ALLOWED_ORIGINS = [
   'https://krgame00.github.io',
   'http://localhost',
@@ -207,8 +207,6 @@ export function boundedMediaRange(range, chunkBytes = MEDIA_CHUNK_BYTES) {
   const start = BigInt(open[1]);
   return 'bytes=' + start + '-' + (start + BigInt(chunkBytes) - 1n);
 }
-// One prefetched chunk for the next media request; lost if the isolate restarts.
-let ahead = null;
 // Files whose source answered with a usable length stream in parallel (LRU up to 10 files).
 let parallelOk = null;
 let parallelTotal = null;
@@ -560,6 +558,20 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
     rateLimitWindowMs: Number(options.telemetryRateLimitWindowMs) > 0 ? Number(options.telemetryRateLimitWindowMs) : DEFAULT_TELEMETRY_RATE_LIMIT_WINDOW_MS,
     maxBytes: Number(options.telemetryMaxBytes) > 0 ? Number(options.telemetryMaxBytes) : DEFAULT_TELEMETRY_MAX_BYTES,
   };
+  const MAX_AHEAD_FILES = 16;
+  const aheadByFile = new Map();
+  function abortAheadFor(fileId) {
+    const entry = aheadByFile.get(fileId);
+    if (!entry) return;
+    aheadByFile.delete(fileId);
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.controller.abort();
+    if (entry.promise) {
+      entry.promise.then(function (o) {
+        if (o && o.res && o.res.body) o.res.body.cancel().catch(function () {});
+      }).catch(function () {});
+    }
+  }
   const resolveEdgeCache = () => {
     if (options && 'cache' in options) return options.cache;
     return (typeof caches !== 'undefined' && caches && caches.default) ? caches.default : null;
@@ -607,19 +619,19 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
           }
         } catch (_) {}
       }
-      // A chunk prefetched for the previous request may already cover this one.
-      if (!result && request.method === 'GET' && ahead) {
-        if (ahead.id === id && requestedBound && ahead.start === BigInt(requestedBound[1])) {
-          const hit = ahead;
-          ahead = null;
+      // A chunk prefetched for the previous request of this file may already cover this one.
+      const pendingAhead = aheadByFile.get(id);
+      if (!result && request.method === 'GET' && pendingAhead) {
+        if (requestedBound && pendingAhead.start === BigInt(requestedBound[1])) {
+          aheadByFile.delete(id);
+          if (pendingAhead.timer) clearTimeout(pendingAhead.timer);
           try {
-            const cached = await hit.promise;
+            const cached = await pendingAhead.promise;
             if (cached && cached.res) result = cached;
           } catch (_) {}
         } else {
-          // Abort stale prefetch before starting a seek or tail metadata fetch.
-          ahead.controller.abort();
-          ahead = null;
+          // Abort stale prefetch for this file only before starting a seek or tail fetch.
+          abortAheadFor(id);
         }
       }
       const canParallel = parallelOk === id || parallelFiles.has(id);
@@ -657,39 +669,53 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
       const openEnded = range && range.match(/^bytes=(\d+)-$/i);
       const totalMatch = (res.headers.get('Content-Range') || '').match(/^bytes \d+-\d+\/(\d+)$/i);
       if (request.method === 'GET' && new URL(request.url).searchParams.get('continuous') === '1' && openEnded && totalMatch) {
-        if (ahead) { ahead.controller.abort(); ahead = null; }
+        abortAheadFor(id);
         const total = BigInt(totalMatch[1]);
         const first = (res.headers.get('Content-Range') || '').match(/^bytes (\d+)-(\d+)\/(\d+)$/i);
         if (first && BigInt(first[1]) === BigInt(openEnded[1]) && BigInt(first[2]) < total) {
-          const continuous = await createContinuousMediaResponse(id, result, total, abort.signal, fetchImpl, parallelOk === id, abort);
+          const continuousCanParallel = parallelOk === id || parallelFiles.has(id);
+          const continuous = await createContinuousMediaResponse(id, result, total, abort.signal, fetchImpl, continuousCanParallel, abort);
           if (continuous) return continuous;
         }
       }
-      // Keep the next chunk in flight so the following media request starts
-      // without waiting for a fresh upstream confirmation flow. A seek aborts
-      // the stale prefetch; a failed one simply falls back to a fresh fetch.
+      // Keep the next chunk in flight per file so concurrent viewers never
+      // cancel each other's prefetch. A seek aborts only that file's stale prefetch.
       const servedBound = /^bytes=(\d+)-(\d+)$/.exec(servedRange);
       const servedTotal = (res.headers.get('Content-Range') || '').match(/^bytes \d+-\d+\/(\d+|\*)$/i);
       const atFileEnd = servedTotal && servedTotal[1] !== '*' && requestedBound && BigInt(servedTotal[1]) <= BigInt(servedBound[2]) + 1n;
       if (request.method === 'GET' && servedBound && servedRange !== range && !atFileEnd && !request.signal.aborted) {
         const nextStart = BigInt(servedBound[2]) + 1n;
-        if (ahead && (ahead.id !== id || ahead.start !== nextStart)) {
-          ahead.controller.abort();
-          ahead = null;
+        const existingAhead = aheadByFile.get(id);
+        if (existingAhead && existingAhead.start !== nextStart) {
+          abortAheadFor(id);
         }
-        if (!ahead) {
+        if (!aheadByFile.has(id)) {
+          if (aheadByFile.size >= MAX_AHEAD_FILES) {
+            abortAheadFor(aheadByFile.keys().next().value);
+          }
           const controller = new AbortController();
-          const entry = {id: id, start: nextStart, controller: controller};
+          const entry = {id: id, start: nextStart, controller: controller, timer: null, promise: null};
           const nextEnd = nextStart + BigInt(MEDIA_CHUNK_BYTES) - 1n;
           const activeParallel = parallelOk === id || parallelFiles.has(id);
           const activeTotal = parallelFiles.has(id) ? parallelFiles.get(id) : (parallelOk === id ? parallelTotal : null);
           const nextReachesEnd = activeTotal !== null && nextEnd >= activeTotal;
+          aheadByFile.set(id, entry);
+          entry.timer = setTimeout(function () {
+            if (aheadByFile.get(id) === entry) {
+              aheadByFile.delete(id);
+              controller.abort();
+            }
+          }, 60000);
           entry.promise = (activeParallel && !nextReachesEnd
             ? fetchParallelChunk(id, nextStart, nextEnd, controller.signal, fetchImpl)
             : fetchMediaChunk(id, 'bytes=' + nextStart + '-' + nextEnd, controller.signal, fetchImpl)
-          ).then(function (outcome) { clearTimeout(timer); return outcome; }).catch(function () { clearTimeout(timer); return null; });
-          const timer = setTimeout(function () { if (ahead === entry) { ahead = null; controller.abort(); } }, 60000);
-          ahead = entry;
+          ).then(function (outcome) {
+            if (entry.timer) clearTimeout(entry.timer);
+            return outcome;
+          }).catch(function () {
+            if (entry.timer) clearTimeout(entry.timer);
+            return null;
+          });
         }
       }
       const output = new Headers(cors);

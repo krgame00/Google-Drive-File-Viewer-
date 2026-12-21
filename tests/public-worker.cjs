@@ -597,3 +597,36 @@ test('public media GET without Origin still succeeds for video tags and VLC', as
   assert.equal(res.status, 206);
   assert.equal(await res.text(), 'data');
 });
+
+test('concurrent streaming keeps per-file read-ahead prefetch isolated across files', async () => {
+  const {createDriveWorker} = await worker;
+  const fetches = [];
+  const app = createDriveWorker(async (url, opts) => {
+    const id = new URL(url).searchParams.get('id');
+    const range = opts.headers.get('Range');
+    fetches.push({id, range, signal: opts.signal});
+    const m = /^bytes=(\d+)-(\d+)$/.exec(range);
+    return new Response(id + ':' + range, {
+      status: 206,
+      headers: {'Content-Type': 'video/mp4', 'Content-Range': 'bytes ' + m[1] + '-' + m[2] + '/999999999'},
+    });
+  });
+
+  const a1 = await app.fetch(new Request('https://worker.test/?id=concurrentA', {headers: {Range: 'bytes=0-'}}));
+  assert.equal(await a1.text(), 'concurrentA:bytes=0-8388607');
+  const aPrefetch = fetches.find(f => f.id === 'concurrentA' && f.range === 'bytes=8388608-16777215');
+  assert.ok(aPrefetch, 'fileA should prefetch chunk 1');
+  assert.equal(aPrefetch.signal.aborted, false);
+
+  await app.fetch(new Request('https://worker.test/?id=concurrentB', {headers: {Range: 'bytes=0-'}}));
+  await app.fetch(new Request('https://worker.test/?id=concurrentB', {headers: {Range: 'bytes=50000000-'}}));
+  assert.equal(aPrefetch.signal.aborted, false, 'fileB streaming and seeking must not abort fileA prefetch');
+
+  const a2 = await app.fetch(new Request('https://worker.test/?id=concurrentA', {headers: {Range: 'bytes=8388608-'}}));
+  assert.equal(await a2.text(), 'concurrentA:bytes=8388608-16777215');
+  assert.equal(
+    fetches.filter(f => f.id === 'concurrentA' && f.range === 'bytes=8388608-16777215').length,
+    1,
+    'fileA chunk 1 must be served from its preserved prefetch without an extra upstream fetch'
+  );
+});

@@ -175,6 +175,7 @@ function createVideoBlobRunner(deps, fallbacks) {
         s.vidPlayer.oncanplay = null;
         s.vidPlayer.onerror = null;
         s.vidPlayer.onended = null;
+        s.vidPlayer.onloadedmetadata = null;
         s.vidPlayer.ontimeupdate = null;
         s.vidPlayer.pause();
         s.vidPlayer.removeAttribute('src');
@@ -462,7 +463,18 @@ function createVideoSourceRunner(deps, fallbacks) {
     : (fallbacks && typeof fallbacks.traceVideoEvent === 'function') ? fallbacks.traceVideoEvent
     : function () {};
 
+  let vlcHintTimer = null;
+  function clearVlcHintTimer() {
+    if (vlcHintTimer === null) return;
+    const win = s.window;
+    const clearFn = (win && typeof win.clearTimeout === 'function') ? win.clearTimeout.bind(win)
+      : (typeof s.clearTimeout === 'function' ? s.clearTimeout : null);
+    if (clearFn) clearFn(vlcHintTimer);
+    vlcHintTimer = null;
+  }
+
   return function tryVideoSrc(url, onFail, timeoutMs = TIMEOUTS.genericMs, route = null) {
+    clearVlcHintTimer();
     s.cancelVideoBlobTransfer();
     s.cancelVideoAttempt();
     s.vidPlayer.playerAspect = null;
@@ -489,7 +501,7 @@ function createVideoSourceRunner(deps, fallbacks) {
     const setTimeoutFn = s.setTimeout;
     s.videoAttemptTimer = setTimeoutFn(function () {
       if (!done && session === s.mediaSession && attempt === s.videoAttempt) {
-        done = true; s.cancelVideoAttempt(); s.failedVideoAttempt = attempt;
+        done = true; clearVlcHintTimer(); s.cancelVideoAttempt(); s.failedVideoAttempt = attempt;
         traceVideoEvent('fail', (route || 'src') + ' หมดเวลา');
         onFail('timeout');
       }
@@ -507,7 +519,8 @@ function createVideoSourceRunner(deps, fallbacks) {
     // สำหรับเบราว์เซอร์จริง (มือถือ/เน็ตช้า) — แสดงทางลัด VLC / พรีวิว Google หลังหมุน 3.5 วินาที
     const win = s.window;
     if (win && win.setTimeout) {
-      win.setTimeout(function () {
+      vlcHintTimer = win.setTimeout(function () {
+        vlcHintTimer = null;
         if (!done && session === s.mediaSession && attempt === s.videoAttempt && (s.videoStatus === 'loading' || s.videoStatus === 'connecting')) {
           const slowActions = s.document && s.document.getElementById ? s.document.getElementById('vidSlowActions') : null;
           if (slowActions) slowActions.style.display = 'flex';
@@ -519,7 +532,7 @@ function createVideoSourceRunner(deps, fallbacks) {
     s.vidPlayer.onerror = function () {
       if (done || session !== s.mediaSession || attempt !== s.videoAttempt) return;
       const diagnostic = 'M' + (Number(s.vidPlayer.error && s.vidPlayer.error.code) || 0) + '/N' + (Number(s.vidPlayer.networkState) || 0) + '/R' + (Number(s.vidPlayer.readyState) || 0);
-      done = true; s.cancelVideoAttempt(); s.failedVideoAttempt = attempt;
+      done = true; clearVlcHintTimer(); s.cancelVideoAttempt(); s.failedVideoAttempt = attempt;
       traceVideoEvent('fail', (route || 'src') + ' media ' + diagnostic);
       onFail('media', diagnostic);
     };
@@ -528,6 +541,7 @@ function createVideoSourceRunner(deps, fallbacks) {
       if (done || session !== s.mediaSession || attempt !== s.videoAttempt) return;
       s.applyNativeVideoAspect();
       done = true;
+      clearVlcHintTimer();
       s.cancelVideoAttempt();
 
       // Startup succeeded; retain a separate handler for failures while watching.

@@ -1,0 +1,150 @@
+(function () {
+  'use strict';
+
+  var rail = document.getElementById("pageRail");
+  if (!rail) return;
+  var tabs = document.getElementById("mobileTabs");
+  var sections = [];
+  [["home", null], ["collections", "collectionsCard"], ["browser", "browserCard"]].forEach(function (def) {
+    var btns = [];
+    var railBtn = rail.querySelector('[data-rail-section="' + def[0] + '"]');
+    if (railBtn) btns.push(railBtn);
+    var tabBtn = tabs ? tabs.querySelector('[data-rail-section="' + def[0] + '"]') : null;
+    if (tabBtn) btns.push(tabBtn);
+    if (!btns.length) return;
+    sections.push({ name: def[0], el: def[1] ? document.getElementById(def[1]) : null, btns: btns });
+  });
+  if (!sections.length) return;
+
+  function openLibrary() {
+    var toggle = document.getElementById("myLibraryToggle");
+    if (toggle) toggle.click();
+  }
+
+  // ปุ่มสุ่มบนแถบบน — ยิงผ่านปุ่มสุ่มเดิมของคลัง (wiring เดิมทั้งหมดอยู่ที่ collection-viewer.js)
+  var topRandom = document.getElementById("topRandomBtn");
+  if (topRandom) topRandom.addEventListener("click", function () {
+    var rnd = document.getElementById("collRandom");
+    if (rnd && !rnd.disabled) rnd.click();
+  });
+
+  // ช่องค้นหาบนแถบบน — กระจกสองทิศของ #collSearch (source of truth เดียวคือคลัง)
+  // กันลูปด้วยการเทียบค่าก่อนเขียน ไม่มี flag ที่ต้องคอยรีเซ็ต · filter เดิมของ
+  // collection-viewer.js (input listener บน #collSearch) ทำงานเองทั้งหมด
+  var topSearch = document.getElementById("topSearch");
+  var collSearch = document.getElementById("collSearch");
+
+  // คีย์ลัด "/" โฟกัสช่องค้นหาบนแถบบน (ตามโปรโตไทป์ A) — ไม่แทรก / เข้าระหว่างพิมพ์ในช่องอื่น
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    var t = ev.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    var box = document.getElementById("topSearch");
+    if (box) { ev.preventDefault(); box.focus(); box.select(); }
+  });
+
+  var shell = document.getElementById("pageShell");
+  var activeView = "home";
+  function setActiveView(name, shouldScroll) {
+    if (name !== "home" && name !== "collections" && name !== "browser") name = "home";
+    activeView = name;
+    if (shell) shell.setAttribute("data-active-view", name);
+    sections.forEach(function (s) {
+      s.btns.forEach(function (b) { b.classList.toggle("on", s.name === name); });
+    });
+    if (shouldScroll) window.scrollTo(0, 0);
+  }
+
+  function goToSection(name) {
+    setActiveView(name, true);
+  }
+
+  if (topSearch && collSearch) {
+    var syncTopFromColl = function () {
+      if (topSearch.value !== collSearch.value) topSearch.value = collSearch.value;
+    };
+    topSearch.addEventListener("input", function () {
+      if (collSearch.value === topSearch.value) return;
+      collSearch.value = topSearch.value;
+      collSearch.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    collSearch.addEventListener("input", syncTopFromColl);
+    // ปุ่มล้าง/ล้างตัวกรองของคลังตั้ง value ตรง ๆ โดยไม่ยิง input event → ซิงก์กระจกตาม
+    var collClear = document.getElementById("collSearchClear");
+    if (collClear) collClear.addEventListener("click", syncTopFromColl);
+    var collExpandAll = document.getElementById("collExpandAll");
+    if (collExpandAll) collExpandAll.addEventListener("click", syncTopFromColl);
+  }
+
+  if (topSearch) {
+    topSearch.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Enter") return;
+      // Instant scroll only (บั๊ก 1569bbf): smooth scrollIntoView เงียบหายบน IAB
+      ev.preventDefault();
+      setActiveView("collections", true);
+      var card = document.getElementById("collectionsCard");
+      if (card) card.scrollIntoView({ block: "start" });
+    });
+  }
+
+  window.GDVSetActiveView = setActiveView;
+  function syncViewFromHash() {
+    if (location.hash && location.hash.indexOf("#/f/") === 0) {
+      setActiveView("browser", true);
+    } else if (activeView === "browser") {
+      setActiveView("collections", true);
+    }
+  }
+  window.addEventListener("hashchange", syncViewFromHash);
+  window.addEventListener("popstate", syncViewFromHash);
+  if (location.hash && location.hash.indexOf("#/f/") === 0) {
+    setActiveView("browser", false);
+  } else {
+    setActiveView("home", false);
+  }
+
+  var mbHomeBtn = document.getElementById("mbHome");
+  if (mbHomeBtn) mbHomeBtn.addEventListener("click", function () { setActiveView("collections", true); });
+
+  rail.addEventListener("click", function (ev) {
+    if (ev.target && ev.target.closest && ev.target.closest(".rail-logo")) {
+      goToSection("home");
+      return;
+    }
+    var btn = ev.target && ev.target.closest ? ev.target.closest(".rail-btn") : null;
+    if (!btn) return;
+    if (btn.id === "railLibraryBtn") { openLibrary(); return; }
+    var name = btn.getAttribute("data-rail-section");
+    if (!name) return;
+    goToSection(name);
+  });
+
+  var emptyBtn = document.getElementById("emptyStateActionBtn");
+  if (emptyBtn) {
+    emptyBtn.addEventListener("click", function () {
+      var input = document.getElementById("driveLink");
+      if (input) {
+        input.scrollIntoView({ behavior: "smooth", block: "center" });
+        input.focus();
+      }
+    });
+  }
+
+  if (tabs) {
+    tabs.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest(".mt-btn") : null;
+      if (!btn) return;
+      if (btn.id === "tabsLibraryBtn") { openLibrary(); return; }
+      if (btn.id === "tabsSearchBtn") {
+        var card = document.getElementById("collectionsCard");
+        var input = document.getElementById("collSearch");
+        if (card) card.scrollIntoView({ block: "start" });
+        if (input) input.focus({ preventScroll: true });
+        return;
+      }
+      var name = btn.getAttribute("data-rail-section");
+      if (!name) return;
+      goToSection(name);
+    });
+  }
+})();

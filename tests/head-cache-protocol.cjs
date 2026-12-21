@@ -231,3 +231,30 @@ test('SW message listener rejects untrusted, cross-origin, out-of-scope, and pre
     'head cache still served without refetching the opening chunk'
   );
 });
+
+test('drive-stream-bypass-head with file id skips head cache only for that file', async () => {
+  const app = setup({reply: fullReply});
+  const body1 = await (await app.request('__drive_stream?id=file1')).text();
+  const body2 = await (await app.request('__drive_stream?id=file2')).text();
+  assert.equal(app.caches.stores.get(HEAD_STORE).size, 4, 'two payloads and two metas cached');
+
+  await app.dispatchMessage({type: 'drive-stream-bypass-head', id: 'file1'});
+
+  const callsBeforeBypass = app.calls.length;
+  const res2 = await app.request('__drive_stream?id=file2');
+  assert.equal(res2.status, 206);
+  assert.equal(await res2.text(), body2);
+  assert.ok(
+    app.calls.slice(callsBeforeBypass).every(c => c.options.headers.get('Range') !== 'bytes=0-16777215'),
+    'file2 must still serve from head cache'
+  );
+
+  const callsBeforeFile1 = app.calls.length;
+  const res1 = await app.request('__drive_stream?id=file1');
+  assert.equal(res1.status, 206);
+  assert.equal(await res1.text(), body1);
+  assert.ok(
+    app.calls.slice(callsBeforeFile1).some(c => c.options.headers.get('Range') === 'bytes=0-16777215'),
+    'file1 must bypass head cache and refetch opening chunk'
+  );
+});

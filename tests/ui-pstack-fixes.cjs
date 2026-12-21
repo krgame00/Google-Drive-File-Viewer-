@@ -60,12 +60,15 @@ test('index.html loads Google Fonts non-blocking, defers all 8 app scripts, bump
   assert.match(html, /id="vidTagToggle"/);
   assert.equal(html.includes('id="vidMinimizeBlob" hidden>↘'), true, '#vidMinimizeBlob must not use obscure 🗗 glyph');
   assert.match(html, /data-active-view/);
-  assert.match(html, /window\.GDVSetActiveView = setActiveView;/);
-  assert.match(html, /addEventListener\("popstate", syncViewFromHash\)/);
+  assert.equal(/<script\b[^>]*>\s*\(function/.test(html), false, 'index.html must not keep inline sync script');
+  const navShell = fs.readFileSync(path.join(rootDir, 'nav-shell.js'), 'utf8');
+  assert.match(navShell, /window\.GDVSetActiveView = setActiveView;/);
+  assert.match(navShell, /addEventListener\("popstate", syncViewFromHash\)/);
   assert.match(html, /id="linkInputCard"/);
   for (const script of [
     'video-cache.js',
     'stream-protocol.js',
+    'nav-shell.js',
     'app-core.js',
     'video-runners.js',
     'video-codec.js',
@@ -207,7 +210,7 @@ test('manifest.webmanifest and index.html PWA tags ship valid PNG icons, GitHub 
   assert.match(html, /<meta\s+name="apple-mobile-web-app-status-bar-style"\s+content="black"\s*\/>/);
   assert.equal(html.includes('content="black-translucent"'), false, 'avoid black-translucent overlap without body safe-area-inset-top');
   assert.match(html, /src="app-core\.js\?v=20261206-r12"/);
-  assert.match(html, /src="video-library\.js\?v=20261206-r4"/);
+  assert.match(html, /src="video-library\.js\?v=20261222-r1"/);
   assert.match(html, /src="drive-explorer\.js\?v=20261222-r1"/);
   assert.match(html, /src="media-lightbox\.js\?v=20261206-r6"/);
   assert.match(html, /src="collections-(?:data|alive)\.js\?v=\d{8}-r\d+"/);
@@ -227,4 +230,77 @@ test('styles.css Solid Explorer shortcuts & search bar enforce framing, font-fam
   assert.match(mobileBlock[0], /\.drive-global-search\s+input\s*\{[^}]*min-height:\s*40px;[^}]*font-size:\s*16px;/s);
   assert.match(mobileBlock[0], /\.drive-shortcut-btn\s*\{[^}]*min-height:\s*40px;/s);
   assert.match(mobileBlock[0], /\.drive-global-search\s+button\s*\{[^}]*min-height:\s*40px;/s);
+});
+
+test('nav-shell.js switches views, tracks #/f/ hash navigation, and binds / shortcut', () => {
+  const code = fs.readFileSync(path.join(rootDir, 'nav-shell.js'), 'utf8');
+  const makeBtn = (name) => {
+    const classes = new Set();
+    return {
+      name,
+      classList: { toggle: (cls, force) => { if (force) classes.add(cls); else classes.delete(cls); } },
+      hasClass: (cls) => classes.has(cls),
+    };
+  };
+  const railBtns = { home: makeBtn('home'), collections: makeBtn('collections'), browser: makeBtn('browser') };
+  const tabBtns = { home: makeBtn('home'), collections: makeBtn('collections'), browser: makeBtn('browser') };
+  const listeners = { doc: {}, win: {} };
+  const scrolls = [];
+  let searchFocused = 0;
+  let searchSelected = 0;
+  let activeViewAttr = '';
+  const topSearch = {
+    value: '',
+    addEventListener() {},
+    focus() { searchFocused++; },
+    select() { searchSelected++; }
+  };
+  const shell = { setAttribute(k, v) { if (k === 'data-active-view') activeViewAttr = v; } };
+  const rail = {
+    querySelector(sel) {
+      const m = /data-rail-section="([^"]+)"/.exec(sel);
+      return m ? railBtns[m[1]] || null : null;
+    },
+    addEventListener() {}
+  };
+  const tabs = {
+    querySelector(sel) {
+      const m = /data-rail-section="([^"]+)"/.exec(sel);
+      return m ? tabBtns[m[1]] || null : null;
+    },
+    addEventListener() {}
+  };
+  const els = { pageRail: rail, mobileTabs: tabs, pageShell: shell, topSearch };
+  const win = {
+    addEventListener(ev, fn) { listeners.win[ev] = fn; },
+    scrollTo(x, y) { scrolls.push([x, y]); }
+  };
+  const loc = { hash: '#/f/abc' };
+  const doc = {
+    getElementById(id) { return els[id] || null; },
+    addEventListener(ev, fn) { listeners.doc[ev] = fn; }
+  };
+  const ctx = { window: win, document: doc, location: loc, Event: function (t) { this.type = t; } };
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx);
+
+  assert.equal(activeViewAttr, 'browser', 'initial #/f/ hash selects browser view');
+  assert.equal(railBtns.browser.hasClass('on'), true);
+  assert.equal(tabBtns.browser.hasClass('on'), true);
+
+  loc.hash = '';
+  listeners.win.hashchange();
+  assert.equal(activeViewAttr, 'collections', 'leaving #/f/ hash switches back to collections');
+  assert.equal(scrolls.length, 1);
+
+  win.GDVSetActiveView('home', true);
+  assert.equal(activeViewAttr, 'home', 'GDVSetActiveView switches active view');
+  assert.equal(railBtns.home.hasClass('on'), true);
+  assert.equal(railBtns.collections.hasClass('on'), false);
+
+  let prevented = false;
+  listeners.doc.keydown({ key: '/', target: { tagName: 'DIV' }, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(searchFocused, 1);
+  assert.equal(searchSelected, 1);
 });

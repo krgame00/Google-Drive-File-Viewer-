@@ -263,7 +263,7 @@ function createVideoCenter(app) {
   // SW_SCRIPT_REV must be bumped whenever drive-stream-sw.js changes: the
   // registration URL carries it so a fresh release never races a poisoned
   // CDN edge cache of the un-versioned script URL.
-  const SW_SCRIPT_REV = '20261222-r1';
+  const SW_SCRIPT_REV = '20261222-r2';
   if (nav && 'serviceWorker' in nav && loc && URLCtor) {
     const streamSwScript = new URLCtor('drive-stream-sw.js?v=' + SW_SCRIPT_REV, loc.href).href;
     nav.serviceWorker.addEventListener('message', function (event) {
@@ -1095,7 +1095,7 @@ function createVideoCenter(app) {
                     // cache and retry the bearer route once, same trace.
                     if (String(verdict) === 'works' && typeof app.navigator !== 'undefined' && app.navigator.serviceWorker && app.navigator.serviceWorker.controller) {
                       try {
-                        app.navigator.serviceWorker.controller.postMessage({type:'drive-stream-bypass-head'});
+                        app.navigator.serviceWorker.controller.postMessage({type:'drive-stream-bypass-head', id: id});
                         traceVideoEvent('swdbg', 'probe ยืนยันข้อมูลโอเค — สั่ง bypass head-cache แล้วลอง bearer ใหม่');
                         app.setTimeout(function () {
                           if (session === mediaSession && id === vidCurrentId && app.videoModal.classList.contains('show') && videoStatus === 'error') tryStreamDirect(id, true, true);

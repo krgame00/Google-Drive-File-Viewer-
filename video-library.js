@@ -379,7 +379,7 @@ function createVideoLibraryImpl(app, deps) {
         return;
       }
       try {
-        if (win && typeof win.open === 'function') win.open("https://drive.google.com/file/d/" + first.id + "/view", "_blank", "noopener");
+        if (win && typeof win.open === 'function') win.open("https://drive.google.com/file/d/" + encodeURIComponent(first.id) + "/view", "_blank", "noopener");
       } catch (_) {}
     };
     actions.append(playBtn, folderBtn);

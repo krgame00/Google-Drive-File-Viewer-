@@ -2,7 +2,8 @@
 // The wire contract and the head-cache key derivation live in stream-protocol.js
 // (shared with the page); a failed import aborts the update so the old SW keeps
 // serving — version tolerance is fail-closed, never half-updated.
-if (typeof importScripts === 'function') importScripts('stream-protocol.js');
+'use strict';
+if (typeof importScripts === 'function') importScripts('stream-protocol.js?v=20261104-r1');
 if (typeof GDVStreamProtocol === 'undefined') throw new Error('drive-stream-sw requires stream-protocol.js');
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
@@ -31,7 +32,30 @@ function boundedMediaRange(range, chunkBytes = MEDIA_CHUNK_BYTES) {
 let ahead = null;
 // Set by a page control message when the media element rejected a served
 // response that a plain token fetch proved fine — skip the head cache then.
-let headServeBlockedUntil = 0;
+const HEAD_BYPASS_TTL_MS = 600000;
+const HEAD_BYPASS_MAX_FILES = 64;
+const headServeBlockedByFile = new Map();
+let headServeBlockedAllUntil = 0;
+function isHeadServeBlocked(id) {
+  const now = Date.now();
+  if (now < headServeBlockedAllUntil) return true;
+  if (!id || !headServeBlockedByFile.has(id)) return false;
+  if (now < headServeBlockedByFile.get(id)) return true;
+  headServeBlockedByFile.delete(id);
+  return false;
+}
+function blockHeadServe(id) {
+  const until = Date.now() + HEAD_BYPASS_TTL_MS;
+  if (typeof id === 'string' && /^[\w-]{1,200}$/.test(id)) {
+    if (headServeBlockedByFile.has(id)) headServeBlockedByFile.delete(id);
+    headServeBlockedByFile.set(id, until);
+    if (headServeBlockedByFile.size > HEAD_BYPASS_MAX_FILES) {
+      headServeBlockedByFile.delete(headServeBlockedByFile.keys().next().value);
+    }
+    return;
+  }
+  headServeBlockedAllUntil = until;
+}
 // Files whose source answered with a usable length stream in parallel (LRU up to 10 files).
 let parallelOk = null;
 let parallelTotal = null;
@@ -311,7 +335,7 @@ async function streamFile(event, id, attempt) {
     }
     // Re-open or seek into the opening chunk: serve from the head cache and
     // warm the next chunk so playback continues without waiting on Google.
-    if (!upstream && request.method === 'GET' && headCtx && requestedBound && Date.now() >= headServeBlockedUntil) {
+    if (!upstream && request.method === 'GET' && headCtx && requestedBound && !isHeadServeBlocked(id)) {
       const head = await readHead(id, headCtx);
       if (head) {
         const served = serveHeadRange(head, requestedBound);
@@ -477,7 +501,7 @@ self.addEventListener('message', event => {
     return;
   }
   if (data.type === 'drive-stream-bypass-head') {
-    headServeBlockedUntil = Date.now() + 600000;
+    blockHeadServe(data.id);
     return;
   }
   if (data.type !== 'drive-stream-prefetch') return;

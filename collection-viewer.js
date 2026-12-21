@@ -2,6 +2,7 @@
 // Depends on: collections-data.js (COLL_CHECKED_AT, XBEP_COLLECTION)
 // Depends on: window.GDVCollectionApi (the explicit boundary to the main app)
 (function(){
+  'use strict';
 
   const appApi = window.GDVCollectionApi;
   if (!appApi) throw new Error("Collection viewer requires GDVCollectionApi");
