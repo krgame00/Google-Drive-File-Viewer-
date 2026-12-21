@@ -5,10 +5,12 @@
 //   - tryStreamDirect stays in video-player.js across all phases (no change needed).
 
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const {sliceFunction}=require('./helpers/source-functions.cjs');
 const playerSource=fs.readFileSync(require('node:path').join(__dirname,'..','video-player.js'),'utf8');
+const stateSource=fs.readFileSync(require('node:path').join(__dirname,'..','app-state.js'),'utf8');
 const pageSource=fs.readFileSync(require('node:path').join(__dirname,'..','app-core.js'),'utf8');
 const html=playerSource;
-function fn(name){const source=playerSource.includes('      function '+name+'(')?playerSource:pageSource;const start=source.indexOf('      function '+name+'(');assert(start>=0,`missing ${name}`);return source.slice(start,source.indexOf('\n      }',start)+8);}
+function fn(name){for(const source of [playerSource,stateSource,pageSource]){try{return sliceFunction(name,source);}catch(_){}}assert.fail(`missing ${name}`);}
 const {loadVideoPlayerApi}=require('./helpers/load-video-player-api.cjs');
 function setup(){const store=new Map(),els={};let now=100000;
  const el=id=>els[id]||(els[id]={textContent:'',style:{}});

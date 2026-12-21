@@ -8,7 +8,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 
 const src=fs.readFileSync(path.join(__dirname,'..','app-core.js'),'utf8');
-const BAGS=['window.GDVVideoApi = {','window.GDVExplorerApi = {','window.GDVCollectionApi = {'];
+const BAGS=['window.GDVVideoApi = {','window.GDVExplorerApi = {','window.GDVLightboxApi = {','window.GDVCollectionApi = {'];
 const GLOBALS=new Set(['document','location','fetch','setTimeout','clearTimeout','navigator','window','Date','Image','URL','Blob','Promise','Math','Number','String','Object','Array','JSON','Boolean','Symbol','Error','TypeError','AbortController','encodeURIComponent','decodeURIComponent','parseInt','parseFloat','isNaN','undefined','console','requestAnimationFrame','cancelAnimationFrame','localStorage','sessionStorage']);
 
 function bagShorthands(text,bagAnchor){
@@ -22,14 +22,25 @@ function bagShorthands(text,bagAnchor){
   return [...inner.matchAll(/^\s+([A-Za-z_$][\w$]*),\s*$/gm)].map(m=>m[1]);
 }
 
+function isDefinedInAppCore(text,name){
+  if(new RegExp('(function\\s+'+name+'\\s*\\(|(?:const|let|var)\\s+'+name+'\\b)').test(text)) return true;
+  // Also recognize destructured bindings imported from GDVCore / GDVPersonalSync / GDVLibraryDrawer
+  const destructRe=/const\s*\{([^}]+)\}\s*=/g;
+  let m;
+  while((m=destructRe.exec(text))!==null){
+    if(new RegExp('\\b'+name+'\\b').test(m[1])) return true;
+  }
+  return false;
+}
+
 test('no bag shorthand dangles outside app-core scope or browser globals',()=>{
+  assert.equal(src.includes('Object.create(window.GDVVideoApi)'),false,'GDVLightboxApi must be a flat explicit object, not prototype-chained onto GDVVideoApi');
   for(const bag of BAGS){
     const names=bagShorthands(src,bag);
     assert(names.length>0,'shorthands found in '+bag);
     for(const name of names){
       if(GLOBALS.has(name)) continue;
-      const defined=new RegExp('(function\\s+'+name+'\\s*\\(|(?:const|let|var)\\s+'+name+'\\b)').test(src);
-      assert(defined,bag+' shorthand "'+name+'" is not defined in app-core (dangling bag reference)');
+      assert(isDefinedInAppCore(src,name),bag+' shorthand "'+name+'" is not defined in app-core (dangling bag reference)');
     }
   }
 });

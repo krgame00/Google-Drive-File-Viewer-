@@ -750,6 +750,9 @@ test('[Critical #3] #/f/__SEARCH__: hash encoding/decoding preserves special cha
   ctx.self = ctx;
   ctx.globalThis = ctx;
   vm.createContext(ctx);
+  for (const dep of ['app-state.js', 'personal-sync.js', 'library-drawer.js']) {
+    vm.runInContext(fs.readFileSync(path.join(rootDir, dep), 'utf8'), ctx, { filename: dep });
+  }
   vm.runInContext(appCoreSrc, ctx, { filename: 'app-core.js' });
   ctx.window.GDVExplorerApi.explorer = {
     applyHash(id) { applied.push(id); },

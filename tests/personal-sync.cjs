@@ -1,10 +1,10 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const coreJs=fs.readFileSync(path.join(__dirname,'..','app-core.js'),'utf8');
-const start=coreJs.indexOf('      function validatePersonalData(');
-const end=coreJs.indexOf('      function updatePersonalData(');
+const coreJs=fs.readFileSync(path.join(__dirname,'..','personal-sync.js'),'utf8');
+const start=coreJs.indexOf('    function validatePersonalData(');
+const end=coreJs.indexOf('    function updatePersonalData(');
 assert(start>=0&&end>start,'personal data + sync block extracted');
 function makeEnv(store){
-  const ctx={lsGet:k=>(k in store?store[k]:null),lsSet:(k,v)=>{store[k]=String(v);}};
+  const ctx={lsGet:k=>(k in store?store[k]:null),lsSet:(k,v)=>{store[k]=String(v);},getAccessToken:()=>null};
   vm.createContext(ctx);vm.runInContext(coreJs.slice(start,end),ctx);
   return ctx;
 }

@@ -5,7 +5,8 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 
-const src=fs.readFileSync(path.join(__dirname,'..','app-core.js'),'utf8');
+const coreFiles=['app-state.js','personal-sync.js','library-drawer.js','app-core.js'];
+const coreSources=coreFiles.map(file=>({file,src:fs.readFileSync(path.join(__dirname,'..',file),'utf8')}));
 
 function makeEl(id){
   const el={id,style:{},classList:{add(){},remove(){},toggle(){},contains(){return false}},setAttribute(){},getAttribute(){return null},removeAttribute(){},addEventListener(){},removeEventListener(){},appendChild(){},append(){},prepend(){},after(){},before(){},replaceWith(){},remove(){},insertAdjacentHTML(){},insertAdjacentElement(){},contains(){return false},hasChildNodes(){return false},cloneNode(){return makeEl(this.id)},querySelector(sel){return makeEl(String(sel))},querySelectorAll(){return []},dataset:{},hidden:false,textContent:'',innerHTML:'',value:'',focus(){},blur(){},closest(){return null},open:false,getBoundingClientRect(){return {width:0,height:0,top:0,left:0}}};
@@ -54,15 +55,17 @@ function buildCtx(){
 
 test('app-core IIFE boots against DOM stubs and publishes every API',()=>{
   const {ctx}=buildCtx();
-  vm.runInContext(src,ctx,{filename:'app-core.js'});
-  for(const g of ['GDVVideoApi','GDVExplorerApi','GDVLightboxApi','GDVCollectionApi']){
-    assert.equal(typeof ctx.window[g],'object','window.'+g+' published after the IIFE');
+  for(const item of coreSources) vm.runInContext(item.src,ctx,{filename:item.file});
+  for(const g of ['GDVCore','GDVPersonalSync','GDVLibraryDrawer','GDVVideoApi','GDVExplorerApi','GDVLightboxApi','GDVCollectionApi']){
+    assert.equal(typeof ctx.window[g],'object','window.'+g+' published after the core DAG boots');
   }
+  assert.notEqual(Object.getPrototypeOf(ctx.window.GDVLightboxApi),ctx.window.GDVVideoApi,'GDVLightboxApi must not inherit from GDVVideoApi');
+  assert.equal(Object.getPrototypeOf(ctx.window.GDVLightboxApi),Object.getPrototypeOf(ctx.window.GDVVideoApi),'GDVLightboxApi must be a flat plain object');
   // app-core boots FIRST: the feature slots stay unfilled until their modules load
   assert.equal(ctx.window.GDVVideoApi.video,undefined,'video slot waits for video-player');
   assert.equal(ctx.window.GDVExplorerApi.explorer,null,'explorer slot declared null until drive-explorer publishes');
   assert.equal(ctx.window.GDVLightboxApi.media,null,'media slot declared null until media-lightbox publishes');
-  for(const fn of ['lsGet','lsSet','lsRemove','fileMetaOf','formatSize','authParams','classifyApiError','showToast','videoCacheScope','refreshVideoCacheUI','pruneVpos','ensureToken']){
+  for(const fn of ['lsGet','lsSet','lsRemove','fileMetaOf','formatSize','authParams','classifyApiError','showToast','videoCacheScope','refreshVideoCacheUI','pruneVpos','ensureToken','openCollectionItemById']){
     assert.equal(typeof ctx.window.GDVVideoApi[fn],'function','bag helper '+fn+' is callable');
   }
 });

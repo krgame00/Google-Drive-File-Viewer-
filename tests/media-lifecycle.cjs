@@ -13,7 +13,7 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 global.window={GDVVideoApi:{}};
 const videoApi=require('../video-player.js');
-const sourceFiles=['drive-explorer.js','video-runners.js','video-codec.js','video-seek-preview.js','video-trace.js','video-library.js','video-preview-layout.js','video-player.js','collection-viewer.js','collections-data.js','media-lightbox.js','app-core.js','index.html'];
+const sourceFiles=['drive-explorer.js','video-runners.js','video-codec.js','video-seek-preview.js','video-trace.js','video-library.js','video-preview-layout.js','video-player.js','collection-viewer.js','collections-data.js','media-lightbox.js','app-state.js','personal-sync.js','library-drawer.js','app-core.js','index.html'];
 const sources=sourceFiles.map(name=>fs.readFileSync(path.join(__dirname,'..',name),'utf8'));
 const html=fs.readFileSync(path.join(__dirname,'..','app-core.js'),'utf8');
 const playerJs=fs.readFileSync(path.join(__dirname,'..','video-player.js'),'utf8');
@@ -171,7 +171,8 @@ test('stream request carries the attempt token for worker error matching',()=>{
   assert.equal(url.searchParams.get('attempt'),String(ctx.videoAttempt));
 });
 test('media error message stays hedged and never claims quota',()=>{
-  const m=html.match(/const MEDIA_STREAM_FAIL_MSG = '([^']*)'/);
+  const stateSrc=fs.readFileSync(path.join(__dirname,'..','app-state.js'),'utf8');
+  const m=stateSrc.match(/const MEDIA_STREAM_FAIL_MSG = '([^']*)'/);
   assert(m,'media failure message constant found');
   assert(!/โควตา|quota/i.test(m[1]),'media error must not claim quota');
   assert(/อาจ|หรือ/.test(m[1]),'media error stays hedged');
@@ -273,7 +274,7 @@ test('preview aspect ratio clamped to sane bounds',()=>{
   assert.ok(Math.abs(ctx.clampPreviewAspect(0,0)-16/9)<1e-9,'ไม่มีข้อมูล → 16:9');
 });
 test('preview aspect wired in fallbackIframe and reset with the session',()=>{
-  assert(/function fallbackIframe[\s\S]{0,700}applyPreviewAspect\(id\)/.test(sourceFor('fallbackIframe')),'fallbackIframe applies preview aspect');
+  assert(/function fallbackIframe[\s\S]{0,900}applyPreviewAspect\(id\)/.test(sourceFor('fallbackIframe')),'fallbackIframe applies preview aspect');
   assert(/function resetMediaPlayback\(\)\s*\{[\s\S]{0,600}previewAspect = null/.test(sourceFor('resetMediaPlayback')),'resetMediaPlayback clears preview aspect');
 });
 
@@ -467,8 +468,8 @@ test('a stale playback failure cannot change the next video or reopen a closed m
 
 
 test('early ResizeObserver or timer calls before video-player module loads do not throw TypeError',()=>{
- assert(html.includes('const fitVideoPreview = (...args) => window.GDVVideoApi && window.GDVVideoApi.video ? window.GDVVideoApi.video.internals?.fitVideoPreview(...args) : undefined;'),'fitVideoPreview is guarded before video-player loads');
- assert(html.includes('const saveVideoPos = (...args) => window.GDVVideoApi && window.GDVVideoApi.video ? window.GDVVideoApi.video.internals?.saveVideoPos(...args) : undefined;'),'saveVideoPos is guarded before video-player loads');
+ assert(/const fitVideoPreview = \(\.\.\.args\) => \{[\s\S]{0,120}v && v\.internals \? v\.internals\.fitVideoPreview\(\.\.\.args\) : undefined;/.test(html),'fitVideoPreview is guarded before video-player loads');
+ assert(/const saveVideoPos = \(\.\.\.args\) => \{[\s\S]{0,120}v && v\.internals \? v\.internals\.saveVideoPos\(\.\.\.args\) : undefined;/.test(html),'saveVideoPos is guarded before video-player loads');
 });
 
 Promise.all(pending).then(function(){process.exitCode=failures?1:0;});

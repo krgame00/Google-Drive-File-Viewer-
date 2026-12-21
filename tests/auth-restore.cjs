@@ -12,6 +12,7 @@ history:{replaceState(...a){ctx.__replaceState=a;}},
 sessionStorage:{getItem:k=>sessionStore.has(k)?sessionStore.get(k):null,setItem:(k,v)=>sessionStore.set(k,String(v)),removeItem:k=>sessionStore.delete(k)},
 lsGet:k=>store.get(k),lsSet:(k,v)=>store.set(k,v),lsRemove:k=>store.delete(k),waitForGis:cb=>cb(),fetchUserProfile(){},refreshAuthUI(){},
 google:{accounts:{oauth2:{initTokenClient(c){config=c;return {requestAccessToken:o=>requests.push(o)}}}}}};
+ctx.app=ctx;
 vm.createContext(ctx);for(const name of ['authSessionFlag','authSessionSetFlag','authSessionClearFlag','buildSilentAuthUrl','consumeAuthFragment','finishTokenRequest','initTokenClient','ensureToken'])vm.runInContext(fn(name),ctx);
 // One vm initTokenClient() call simulates one page load: memory-only auth state resets,
 // while the URL and the sessionStorage attempt flags survive like they do in a browser.

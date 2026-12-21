@@ -69,6 +69,9 @@ test('index.html loads Google Fonts non-blocking, defers all 8 app scripts, bump
     'video-cache.js',
     'stream-protocol.js',
     'nav-shell.js',
+    'app-state.js',
+    'personal-sync.js',
+    'library-drawer.js',
     'app-core.js',
     'video-runners.js',
     'video-codec.js',
@@ -209,10 +212,10 @@ test('manifest.webmanifest and index.html PWA tags ship valid PNG icons, GitHub 
   assert.match(html, /<link\s+rel="manifest"\s+href="manifest\.webmanifest\?v=\d{8}-r\d+"\s*\/>/);
   assert.match(html, /<meta\s+name="apple-mobile-web-app-status-bar-style"\s+content="black"\s*\/>/);
   assert.equal(html.includes('content="black-translucent"'), false, 'avoid black-translucent overlap without body safe-area-inset-top');
-  assert.match(html, /src="app-core\.js\?v=20261206-r12"/);
-  assert.match(html, /src="video-library\.js\?v=20261222-r1"/);
-  assert.match(html, /src="drive-explorer\.js\?v=20261222-r1"/);
-  assert.match(html, /src="media-lightbox\.js\?v=20261206-r6"/);
+  assert.match(html, /src="app-core\.js\?v=20261222-r2"/);
+  assert.match(html, /src="video-library\.js\?v=20261222-r2"/);
+  assert.match(html, /src="drive-explorer\.js\?v=20261222-r2"/);
+  assert.match(html, /src="media-lightbox\.js\?v=20261222-r1"/);
   assert.match(html, /src="collections-(?:data|alive)\.js\?v=\d{8}-r\d+"/);
 });
 

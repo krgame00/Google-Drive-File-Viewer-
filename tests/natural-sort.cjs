@@ -60,6 +60,7 @@ const sortCtx = {
     }
   }
 };
+sortCtx.app = sortCtx;
 vm.createContext(sortCtx);
 vm.runInContext(html.slice(cmpStart, applySortEnd), sortCtx);
 sortCtx.applySort();
@@ -91,6 +92,7 @@ const filterCtx = {
   searchClear: { style: { display: '' } },
   filesCountEl: { textContent: '' }
 };
+filterCtx.app = filterCtx;
 vm.createContext(filterCtx);
 vm.runInContext(html.slice(filterStart, filterEnd + 18), filterCtx);
 filterCtx.applyFilter();

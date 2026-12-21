@@ -86,6 +86,7 @@ function setup(extra = {}) {
     },
     setTimeout, clearTimeout, ...extra
   };
+  ctx.app = ctx;
   vm.createContext(ctx);
   return {ctx, get, els, revoked, created};
 }

@@ -374,6 +374,9 @@ function createVideoLibraryImpl(app, deps) {
     folderBtn.textContent = "เปิดโฟลเดอร์";
     folderBtn.title = "เปิดโฟลเดอร์แม่ของคลิปนี้ในแอป (มีคลัง) — ถ้าไม่มีจะเปิดหน้าไฟล์บน Google Drive แทน";
     folderBtn.onclick = () => {
+      if (typeof app.openCollectionItemById === "function" && app.openCollectionItemById(first.id)) {
+        return;
+      }
       const collApi = win && win.GDVCollectionApi;
       if (collApi && typeof collApi.openItemById === "function" && collApi.openItemById(first.id)) {
         return;

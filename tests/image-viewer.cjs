@@ -13,6 +13,7 @@ function setup(){
   const el=id=>{ const node={id,style:{},textContent:'',hidden:false,clientWidth:800,clientHeight:600,className:'lb-ui',setAttribute(n,v){node.attrs=node.attrs||{};node.attrs[n]=v},src:'',dataset:{}}; node.classList={_log:[],add(c){node.classList._log.push('+ '+c)},remove(c){node.classList._log.push('- '+c)},toggle(c,f){node.classList._log.push((f?'+ ':'- ')+c);return !!f},contains(c){return (' '+node.className+' ').indexOf(' '+c+' ')!==-1}}; return els[id]||(els[id]=node); };
   const ctx={document:{getElementById:id=>el(id),querySelectorAll:sel=>{ if(sel==='.lightbox .lb-ui'){ if(!uiEls.length){uiEls.push(el('btnA'),el('btnB'));} } return uiEls; },activeElement:null},lbImg:el('lbImg'),pdfCanvas:el('pdfCanvas'),pdfInLightbox:false,console,Date:{now:()=>nowValue},setTimeout(cb,ms){timers.set(++seq,cb);timerMs.set(seq,ms);return seq},clearTimeout(id){timers.delete(id)},navigateMedia(kind,dir){navCalls.push([kind,dir])},imageView:{scale:1,x:0,y:0},imageControlsVisible:true,imgTapTimer:null,imgLastTapTime:0,imgLastTapX:0,imgLastTapY:0};
   let nowValue=1000;
+  ctx.app=ctx;
   vm.createContext(ctx);
   const {loadMediaLightboxApi}=require('./helpers/load-media-lightbox-api.cjs');
   const api=loadMediaLightboxApi(ctx);

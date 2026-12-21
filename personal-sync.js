@@ -1,0 +1,332 @@
+// personal-sync.js — Layer 1 personal library validation, backup/restore, and Drive appDataFolder sync.
+// Depends on: app-state.js (window.GDVCore). Loaded before app-core.js.
+(function () {
+  "use strict";
+
+  function createPersonalSync(deps) {
+    const d = deps || {};
+    const lsGet = d.lsGet || (k => { try { return localStorage.getItem(k); } catch (_) { return null; } });
+    const lsSet = d.lsSet || ((k, v) => { try { localStorage.setItem(k, v); } catch (_) {} });
+    const getAccessToken = d.getAccessToken || (() => null);
+    const getMediaThumbs = d.getMediaThumbs || (() => ({}));
+    const getDisplayedFolderId = d.getDisplayedFolderId || (() => null);
+    const handleFileClick = d.handleFileClick || (() => {});
+    const attachPersonalButtons = d.attachPersonalButtons || (() => {});
+    const refreshFolderCovers = d.refreshFolderCovers || (() => {});
+    const saveVideoPos = d.saveVideoPos || (() => {});
+
+    function validatePersonalData(data) {
+      if (!data || data.format !== "drive-viewer-personal" || data.version !== 1) throw new Error("รูปแบบไฟล์สำรองไม่รองรับ");
+      const validId = id => typeof id === "string" && /^[\w-]{1,200}$/.test(id);
+      const list = (key, check, project) => {
+        if (!Array.isArray(data[key]) || data[key].length > 10000 || !data[key].every(check)) throw new Error("ข้อมูล " + key + " ไม่ถูกต้อง");
+        return data[key].map(project);
+      };
+      const named = x => x && validId(x.id) && typeof x.name === "string" && x.name.length <= 2000;
+      if (typeof data.hideCovers !== "boolean") throw new Error("ค่าปกไม่ถูกต้อง");
+      return {
+        format: "drive-viewer-personal", version: 1,
+        favorites: list("favorites", named, x => ({ id: x.id, name: x.name })),
+        watched: list("watched", validId, x => x),
+        continueWatching: list("continueWatching", x => named(x) && Number.isFinite(x.position) && x.position > 2 && x.position < 1e9, x => ({ id: x.id, name: x.name, position: Math.floor(x.position), updated: Number.isFinite(x.updated) ? x.updated : 0 })).slice(0, 30),
+        watchLater: list("watchLater", x => named(x) && ["image", "video"].includes(x.kind), x => ({ id: x.id, name: x.name, kind: x.kind })),
+        covers: list("covers", x => x && validId(x.id) && validId(x.fileId), x => ({ id: x.id, fileId: x.fileId })),
+        hideCovers: data.hideCovers
+      };
+    }
+
+    function readPersonalData() {
+      const read = (key, fallback) => {
+        try { const parsed = JSON.parse(lsGet(key) || "null"); return parsed === null || parsed === undefined ? fallback : parsed; } catch (_) { return fallback; }
+      };
+      const result = { format: "drive-viewer-personal", version: 1, favorites: [], watched: [], continueWatching: [], watchLater: [], covers: [], hideCovers: read("gdv_hide_covers", false) === true };
+      const keys = { favorites: "gdv_favorites", watched: "gdv_watched", continueWatching: "gdv_continue", watchLater: "gdv_watch_later", covers: "gdv_covers" };
+      Object.entries(keys).forEach(([field, key]) => {
+        const value = read(key, []);
+        if (!Array.isArray(value)) return;
+        result[field] = value.slice(0, 10000).filter(item => {
+          try { validatePersonalData({ ...result, [field]: [item] }); return true; } catch (_) { return false; }
+        });
+      });
+      return validatePersonalData(result);
+    }
+
+    function mergePersonalData(current, incoming) {
+      const merged = { ...incoming };
+      ["favorites", "continueWatching", "watchLater", "covers"].forEach(key => {
+        merged[key] = [...new Map([...current[key], ...incoming[key]].map(item => [item.id, item])).values()];
+      });
+      merged.continueWatching.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+      merged.continueWatching = merged.continueWatching.slice(0, 30);
+      merged.watched = [...new Set([...current.watched, ...incoming.watched])];
+      return validatePersonalData(merged);
+    }
+
+    // ===== ซิงก์ข้อมูลส่วนตัวข้ามเครื่อง (Google Drive appDataFolder) =====
+    // เก็บเป็นไฟล์ JSON ในพื้นที่ส่วนตัวของแอป (มองไม่เห็นใน Drive, ไม่นับโควตาที่ผู้ใช้เห็น)
+    // ผสานแบบ union ตาม id — ดูต่อ: เลือกตำแหน่งที่ดูไกลกว่า, ปกทำในเครื่องใดยังอยู่กับเครื่องนั้น
+    const PERSONAL_SYNC_NAME = "gdv-personal-sync.json";
+    let personalSyncFileId = lsGet("gdv_sync_file_id") || null;
+    let personalSyncPushTimer = null;
+    let personalSyncLastPushed = lsGet("gdv_sync_last_push") || "";
+    let personalSyncBusy = false;
+    let personalSyncLastError = "";
+
+    function personalSyncEnabled() { return !!getAccessToken(); }
+
+    function personalSyncSnapshot() {
+      const data = readPersonalData();
+      return { format: "gdv-personal-sync", version: 1, updatedAt: Date.now(), favorites: data.favorites, watched: data.watched, continueWatching: data.continueWatching, watchLater: data.watchLater, hideCovers: data.hideCovers };
+    }
+
+    function mergePersonalSyncSnapshot(remote) {
+      const local = readPersonalData();
+      const keepFurthest = new Map();
+      local.continueWatching.concat(remote.continueWatching || []).forEach(item => {
+        const prev = keepFurthest.get(item.id);
+        if (!prev || (item.position || 0) > (prev.position || 0)) keepFurthest.set(item.id, item);
+      });
+      return mergePersonalData(local, {
+        format: "drive-viewer-personal", version: 1,
+        favorites: remote.favorites || [], watched: remote.watched || [],
+        continueWatching: Array.from(keepFurthest.values()),
+        watchLater: remote.watchLater || [], covers: [],
+        hideCovers: !!remote.hideCovers || local.hideCovers
+      });
+    }
+
+    async function personalSyncRemoteFileId() {
+      if (personalSyncFileId) return personalSyncFileId;
+      const token = getAccessToken();
+      const url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=" + encodeURIComponent("name='" + PERSONAL_SYNC_NAME + "' and trashed=false") + "&fields=files(id)&pageSize=5";
+      const res = await fetch(url, { headers: { Authorization: "Bearer " + token } });
+      if (!res.ok) throw new Error("syncListFailed");
+      const data = await res.json();
+      personalSyncFileId = (data.files && data.files[0] && data.files[0].id) || null;
+      if (personalSyncFileId) lsSet("gdv_sync_file_id", personalSyncFileId);
+      return personalSyncFileId;
+    }
+
+    async function pushPersonalSync(force) {
+      if (!personalSyncEnabled() || personalSyncBusy) return;
+      const snapshot = JSON.stringify(personalSyncSnapshot());
+      if (!force && snapshot === personalSyncLastPushed) return;
+      personalSyncBusy = true;
+      try {
+        const token = getAccessToken();
+        let fileId = await personalSyncRemoteFileId();
+        if (!fileId) {
+          const create = await fetch("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder", {
+            method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+            body: JSON.stringify({ name: PERSONAL_SYNC_NAME, mimeType: "application/json", parents: ["appDataFolder"] })
+          });
+          if (!create.ok) throw new Error("syncCreateFailed");
+          fileId = (await create.json()).id;
+          personalSyncFileId = fileId; lsSet("gdv_sync_file_id", fileId);
+        }
+        const upload = await fetch("https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(fileId) + "?uploadType=media", {
+          method: "PATCH", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: snapshot
+        });
+        if (!upload.ok) throw new Error("syncPushFailed");
+        personalSyncLastPushed = snapshot; lsSet("gdv_sync_last_push", snapshot);
+        lsSet("gdv_sync_last", String(Date.now())); personalSyncLastError = "";
+      } catch (_) { personalSyncLastError = "push"; } finally { personalSyncBusy = false; renderPersonalSyncStatus(); }
+    }
+
+    function schedulePersonalSyncPush() {
+      if (!personalSyncEnabled()) return;
+      if (personalSyncPushTimer) clearTimeout(personalSyncPushTimer);
+      personalSyncPushTimer = setTimeout(function () { personalSyncPushTimer = null; pushPersonalSync(false).catch(function () {}); }, 4000);
+    }
+
+    async function pullPersonalSync() {
+      if (!personalSyncEnabled() || personalSyncBusy) return;
+      personalSyncBusy = true;
+      try {
+        const token = getAccessToken();
+        const fileId = await personalSyncRemoteFileId();
+        if (!fileId) return;
+        const res = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media", { headers: { Authorization: "Bearer " + token } });
+        if (!res.ok) throw new Error("syncPullFailed");
+        const remote = await res.json();
+        if (!remote || remote.format !== "gdv-personal-sync") return;
+        const before = JSON.stringify(readPersonalData());
+        applyPersonalData(mergePersonalSyncSnapshot(remote));
+        renderPersonalLibrary();
+        if (JSON.stringify(readPersonalData()) !== before) schedulePersonalSyncPush();
+        lsSet("gdv_sync_last", String(Date.now())); personalSyncLastError = "";
+      } catch (_) { personalSyncLastError = "pull"; } finally { personalSyncBusy = false; renderPersonalSyncStatus(); }
+    }
+
+    function renderPersonalSyncStatus() {
+      const el = typeof document !== "undefined" && document.getElementById ? document.getElementById("gdvSyncStatus") : null;
+      if (!el) return;
+      if (!getAccessToken()) { el.textContent = "ซิงก์ข้ามเครื่อง: ลงชื่อเข้าใช้ Google ก่อน"; return; }
+      const last = Number(lsGet("gdv_sync_last") || 0);
+      el.textContent = personalSyncLastError
+        ? "ซิงก์ข้ามเครื่องไม่สำเร็จ — กดซิงก์อีกครั้งเพื่อลองใหม่"
+        : last ? "ซิงก์ข้ามเครื่องล่าสุด: " + new Date(last).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })
+        : "ซิงก์ข้ามเครื่อง: พร้อมใช้ — กดซิงก์เพื่ออัปโหลดครั้งแรก";
+    }
+
+    let personalSyncPullAt = 0;
+    function schedulePersonalSyncPull() {
+      if (!personalSyncEnabled()) return;
+      if (Date.now() - personalSyncPullAt < 30000) return;
+      personalSyncPullAt = Date.now();
+      setTimeout(function () { pullPersonalSync().catch(function () {}); }, 1500);
+    }
+
+    function applyPersonalData(input) {
+      const data = validatePersonalData(input);
+      const values = { gdv_favorites: data.favorites, gdv_watched: data.watched, gdv_continue: data.continueWatching, gdv_watch_later: data.watchLater, gdv_covers: data.covers, gdv_hide_covers: data.hideCovers };
+      const previous = Object.keys(values).map(key => [key, localStorage.getItem(key)]);
+      try {
+        Object.entries(values).forEach(([key, value]) => localStorage.setItem(key, JSON.stringify(value)));
+      } catch (error) {
+        previous.forEach(([key, value]) => { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (_) {} });
+        throw error;
+      }
+    }
+
+    function updatePersonalData(change) {
+      try { const data = readPersonalData(); change(data); applyPersonalData(data); schedulePersonalSyncPush(); return true; }
+      catch (_) { alert("บันทึกไม่ได้ พื้นที่เก็บข้อมูลอาจเต็มหรือถูกปิดใช้งาน"); return false; }
+    }
+
+    function renderPersonalLibrary() {
+      let section = document.getElementById("personalLibrary");
+      const drawerMount = document.getElementById("myLibraryContent");
+      if (!section) {
+        section = document.createElement("section");
+        section.id = "personalLibrary";
+        section.className = "favorite-folders";
+        if (drawerMount) drawerMount.appendChild(section);
+        else document.getElementById("browserCard").before(section);
+      } else if (drawerMount && section.parentElement !== drawerMount) {
+        drawerMount.appendChild(section);
+      }
+      const settingsOpen = !!section.querySelector("details[open]");
+      const data = readPersonalData();
+      document.documentElement.classList.toggle("hide-folder-covers", data.hideCovers);
+      section.innerHTML = '<h3>ดูภายหลัง</h3><p>เก็บรูปและวิดีโอไว้เปิดภายหลังในเบราว์เซอร์นี้</p><div class="later-items"></div><details><summary>สำรองข้อมูลและตั้งค่าปก</summary><div class="personal-tools"></div></details>';
+      section.querySelector("details").open = settingsOpen;
+      const items = section.querySelector(".later-items");
+      if (!data.watchLater.length) {
+        items.textContent = "กด + ดูภายหลัง บนรูปหรือวิดีโอเพื่อเพิ่มรายการ";
+      } else {
+        items.classList.add("resume-grid");
+      }
+      const mediaThumbs = getMediaThumbs();
+      data.watchLater.forEach(item => {
+        const row = document.createElement("div"); row.className = "favorite-folder resume-card";
+        const open = document.createElement("button"); open.type = "button"; open.className = "resume-btn";
+        const isVid = item.kind === "video";
+        const icon = isVid ? "▶" : "🖼";
+        const kindLabel = isVid ? "🎬 วิดีโอ" : "🖼 รูปภาพ";
+        const safeName = (item.name || "").replace(/[<>&"]/g, s => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[s]));
+
+        const cachedThumb = (function () {
+          if (mediaThumbs && mediaThumbs[item.id]) return mediaThumbs[item.id];
+          try { return localStorage.getItem("gdv_thumb_" + item.id); } catch (_) { return null; }
+        })();
+        const thumbUrl = cachedThumb || ("https://drive.google.com/thumbnail?id=" + encodeURIComponent(item.id) + "&sz=w320");
+        const safeThumbUrl = (/^(?:https?:\/\/|data:image\/)/i.test(String(thumbUrl || "").trim()) ? String(thumbUrl).trim() : "").replace(/[<>&"']/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" }[c]));
+        const safeId = String(item.id || "").replace(/[^\w-]/g, "");
+
+        open.innerHTML = `
+            <div class="resume-thumb-box ${isVid ? "is-video" : "is-img"}${cachedThumb ? " has-thumb" : ""}" aria-hidden="true">
+              <img class="resume-thumb-img${cachedThumb ? " loaded" : ""}" src="${safeThumbUrl}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';this.parentElement.classList.remove('has-thumb');if(window.tryLoadDriveThumbnail)window.tryLoadDriveThumbnail('${safeId}',this)" onload="this.classList.add('loaded');this.parentElement.classList.add('has-thumb')" />
+              <span class="resume-play-glyph">${icon}</span>
+            </div>
+            <div class="resume-info">
+              <span class="resume-title" title="${safeName}">${safeName}</span>
+              <span class="resume-time-tag">${kindLabel}</span>
+            </div>
+          `;
+        open.onclick = () => {
+          if (window.closeMyLibraryDrawer) window.closeMyLibraryDrawer();
+          handleFileClick(item.id, item.kind, item.name);
+        };
+        const remove = document.createElement("button"); remove.type = "button"; remove.className = "favorite-remove-btn"; remove.textContent = "×";
+        remove.setAttribute("aria-label", "ลบ " + item.name + " จากดูภายหลัง");
+        remove.onclick = (e) => {
+          e.stopPropagation();
+          if (updatePersonalData(state => { state.watchLater = state.watchLater.filter(x => x.id !== item.id); })) { renderPersonalLibrary(); attachPersonalButtons(); }
+        };
+        row.append(open, remove); items.appendChild(row);
+      });
+      if (window.updateMyLibraryBadge) window.updateMyLibraryBadge();
+      const tools = section.querySelector(".personal-tools");
+      const makeButton = (label, action) => { const b = document.createElement("button"); b.type = "button"; b.className = "btn-ghost"; b.textContent = label; b.onclick = action; tools.appendChild(b); return b; };
+      makeButton("ส่งออกข้อมูลส่วนตัว", () => {
+        saveVideoPos();
+        const blob = new Blob([JSON.stringify(readPersonalData(), null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob); const link = document.createElement("a");
+        link.href = url; link.download = "drive-viewer-personal-" + new Date().toISOString().slice(0, 10) + ".json";
+        document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+      });
+      const file = document.createElement("input"); file.type = "file"; file.accept = ".json,application/json"; file.hidden = true; tools.appendChild(file);
+      makeButton("นำเข้าข้อมูลส่วนตัว", () => file.click());
+      const status = document.createElement("p"); status.setAttribute("role", "status"); tools.appendChild(status);
+      let pending = null;
+      const apply = makeButton("รวมข้อมูลจากไฟล์นี้", () => {
+        if (!pending) return;
+        try { applyPersonalData(mergePersonalData(readPersonalData(), pending)); location.reload(); }
+        catch (_) { status.textContent = "นำเข้าไม่สำเร็จ ตรวจพื้นที่เก็บข้อมูลแล้วลองใหม่"; }
+      });
+      apply.hidden = true;
+      let importRequest = 0;
+      file.onchange = async () => {
+        const request = ++importRequest;
+        pending = null; apply.hidden = true;
+        const selected = file.files[0]; if (!selected) return;
+        try {
+          if (selected.size > 2 * 1024 * 1024) throw new Error("ไฟล์ใหญ่เกิน 2 MB");
+          const parsed = validatePersonalData(JSON.parse(await selected.text()));
+          if (request !== importRequest) return;
+          pending = parsed;
+          status.textContent = "พร้อมรวม: โปรด " + pending.favorites.length + " · ดูแล้ว " + pending.watched.length + " · ดูต่อ " + pending.continueWatching.length + " · ดูภายหลัง " + pending.watchLater.length + " · ปก " + pending.covers.length + " (ค่าจากไฟล์ใช้แทนรายการที่ซ้ำ)";
+          apply.hidden = false;
+        } catch (error) { if (request === importRequest) status.textContent = "อ่านไฟล์ไม่ได้: " + error.message; }
+        file.value = "";
+      };
+      const label = document.createElement("label");
+      const hidden = document.createElement("input"); hidden.type = "checkbox"; hidden.checked = data.hideCovers;
+      hidden.onchange = () => {
+        if (updatePersonalData(state => { state.hideCovers = hidden.checked; })) { refreshFolderCovers(); renderPersonalLibrary(); }
+        else hidden.checked = !hidden.checked;
+      };
+      label.append(hidden, " ซ่อนปกโฟลเดอร์ทั้งหมด"); tools.appendChild(label);
+      makeButton("ใช้ปกอัตโนมัติสำหรับโฟลเดอร์ที่เปิดอยู่", () => {
+        const displayedFolderId = getDisplayedFolderId();
+        if (!displayedFolderId) { status.textContent = "เปิดโฟลเดอร์ก่อนเปลี่ยนปก"; return; }
+        if (updatePersonalData(state => { state.covers = state.covers.filter(x => x.id !== displayedFolderId); })) { refreshFolderCovers(); attachPersonalButtons(); status.textContent = "เปลี่ยนเป็นปกอัตโนมัติแล้ว"; }
+      });
+      const syncStatus = document.createElement("p"); syncStatus.id = "gdvSyncStatus"; syncStatus.setAttribute("role", "status"); tools.appendChild(syncStatus);
+      makeButton("ซิงก์ข้ามเครื่องเดี๋ยวนี้", () => { pullPersonalSync().then(() => pushPersonalSync(true)).catch(function () {}); });
+      renderPersonalSyncStatus();
+      const help = document.createElement("p"); help.textContent = "เลือกปกได้จากปุ่ม ใช้เป็นปกโฟลเดอร์ บนรูปภายในโฟลเดอร์ · ไฟล์สำรองไม่รวม API key หรือข้อมูลเข้าสู่ระบบ"; tools.appendChild(help);
+    }
+
+    return {
+      validatePersonalData,
+      readPersonalData,
+      mergePersonalData,
+      applyPersonalData,
+      personalSyncSnapshot,
+      mergePersonalSyncSnapshot,
+      pushPersonalSync,
+      pullPersonalSync,
+      schedulePersonalSyncPush,
+      schedulePersonalSyncPull,
+      renderPersonalSyncStatus,
+      updatePersonalData,
+      renderPersonalLibrary
+    };
+  }
+
+  const exported = { createPersonalSync };
+  if (typeof window !== "undefined") window.GDVPersonalSync = exported;
+  if (typeof module !== "undefined" && module.exports) module.exports = exported;
+})();

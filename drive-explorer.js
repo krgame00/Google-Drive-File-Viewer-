@@ -2,9 +2,9 @@
 // Depends on: collections-data.js (XBEP_COLLECTION), window.GDVVideoApi (video helpers)
 // Depends on: window.GDVExplorerApi (the explicit boundary to the main app)
 //
-// Bridge contract: every shared value below is read/written as a bare
-// identifier, which resolves against `with (appApi)`. The main app therefore
-// owns the state and must expose it as live accessors:
+// Bridge contract: all shared state/helpers are accessed explicitly through
+// `app` (window.GDVExplorerApi) under strict mode. The main app therefore
+// owns the state and exposes it as live accessors:
 //
 //   accessors (get/set)   accessToken, apiKey, clientId, tokenExpiry, tokenClient,
 //                         tokenResolver, userProfile, authRestoreAttempted, authGestureHooked,
@@ -13,36 +13,32 @@
 //                         visibleFiles, mediaThumbs, folderCoverQueue, folderCoverActive,
 //                         pdfInLightbox, vidCurrentId
 //   read-only values      clientIdInput, clientIdDot, clientIdStatus, clientIdText,
-//                         apiKeyInput, keyDot, keyStatus, keyStatusText, keyStatusText,
+//                         apiKeyInput, keyDot, keyStatus, keyStatusText,
 //                         settingsHint, authBtnText, userInfo, breadcrumb, filesWrap,
 //                         mobileBar, mbSearch, folderCoverCache, folderCoverObserved,
 //                         folderCoverObserver, google
-//   helpers (functions)   lsGet, lsSet, escapeHtml, escapeAttr, formatSize,
+//   helpers (functions)   lsGet, lsSet, lsRemove, escapeHtml, escapeAttr, formatSize,
 //                         formatDateTh, fileTypeOf, fileExt, fileIconKind,
 //                         genericIconSvg, showToast, squirtFile, readPersonalData,
 //                         attachPersonalButtons, attachWatchedButtons, openLightbox,
 //                         openDocument, openVideo, stepPdfPage, mediaList,
 //                         navigateMedia, ensureFolderName, renderNeedAuth
 //
-// The module publishes its 39 top-level functions back on
-// window.GDVExplorerApi.explorer so the main app can call them after this script
-// has run. Copied bodies are byte-for-byte verbatim; only this header, the `with`
-// wrapper and the export block are new. (No "use strict": the `with` statement
-// that binds the bare identifiers is illegal in strict mode.)
+// The module publishes its top-level functions back on window.GDVExplorerApi.explorer
+// so the main app can call them after this script has run. All shared state/helpers
+// flow explicitly through `app` (window.GDVExplorerApi) under strict mode.
 (function () {
-  const appApi = window.GDVExplorerApi;
-  if (!appApi) throw new Error("Drive explorer requires GDVExplorerApi");
+  "use strict";
+  const app = window.GDVExplorerApi;
+  if (!app) throw new Error("Drive explorer requires GDVExplorerApi");
 
-  // Holder for the async function declarations inside the `with` block below;
-  // see the comment where it is filled in.
-  const asyncBridge = {};
   let activeLoadMoreObserver = null;
 
   // สตริง scope เดียวที่ทั้ง GIS token client และ silent redirect URL ใช้ร่วมกัน
   // (สองจุดนี้ห้ามต่างกัน ไม่งั้น Google จะถือเป็น scope ใหม่และโชว์หน้า consent)
   const AUTH_SCOPE = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/drive.appdata";
 
-  // Solid Explorer v2 module-scoped state & pure helpers (kept outside `with (appApi)` for clean lexical scope)
+  // Solid Explorer v2 module-scoped state & pure helpers
   const FOLDER_RAM_CACHE_TTL_MS = 300000; // 5 minutes (Solid Explorer FileSystemCache)
   const FOLDER_RAM_CACHE_MAX = 50;
   const folderRamCache = new Map();
@@ -72,179 +68,128 @@
     });
   }
 
-  with (appApi) {
       function refreshClientIdStatus() {
-
-        const isSet = !!clientId;
-
-        clientIdDot.classList.toggle("set", isSet);
-
-        clientIdStatus.classList.toggle("text-set", isSet);
-
-        clientIdText.textContent = isSet ? "Client ID พร้อมใช้งาน ✓" : "ยังไม่ได้ตั้ง Client ID";
-
-        clientIdInput.value = clientId;
-
+        const isSet = !!app.clientId;
+        app.clientIdDot.classList.toggle("set", isSet);
+        app.clientIdStatus.classList.toggle("text-set", isSet);
+        app.clientIdText.textContent = isSet ? "Client ID พร้อมใช้งาน ✓" : "ยังไม่ได้ตั้ง Client ID";
+        app.clientIdInput.value = app.clientId;
         refreshSettingsHint();
-
         initTokenClient();
-
       }
 
       function refreshKeyStatus() {
-
-        const isSet = !!apiKey;
-
-        keyDot.classList.toggle("set", isSet);
-
-        keyStatus.classList.toggle("text-set", isSet);
-
-        keyStatusText.textContent = isSet ? "API Key พร้อมใช้งาน ✓" : "ยังไม่ได้ตั้ง API Key";
-
-        apiKeyInput.value = apiKey;
-
+        const isSet = !!app.apiKey;
+        app.keyDot.classList.toggle("set", isSet);
+        app.keyStatus.classList.toggle("text-set", isSet);
+        app.keyStatusText.textContent = isSet ? "API Key พร้อมใช้งาน ✓" : "ยังไม่ได้ตั้ง API Key";
+        app.apiKeyInput.value = app.apiKey;
         refreshSettingsHint();
-
       }
 
       function refreshSettingsHint() {
-
-        const ok = !!clientId && !!apiKey;
-
-        settingsHint.textContent = ok ? "ตั้งค่าไว้แล้ว ✓ (คลิกเพื่อแก้ไข)" : "ตั้งค่ายังไม่ครบ — คลิกเพื่อตั้งค่า";
-
-        settingsHint.style.color = ok ? "var(--success)" : "var(--danger)";
-
+        const ok = !!app.clientId && !!app.apiKey;
+        app.settingsHint.textContent = ok ? "ตั้งค่าไว้แล้ว ✓ (คลิกเพื่อแก้ไข)" : "ตั้งค่ายังไม่ครบ — คลิกเพื่อตั้งค่า";
+        app.settingsHint.style.color = ok ? "var(--success)" : "var(--danger)";
       }
 
       function waitForGis(cb) {
-
+        const win = app.window || (typeof window !== "undefined" ? window : null);
+        const setTimer = app.setTimeout || setTimeout;
         let waited = 0;
-
         (function poll() {
-
-          if (window.google && google.accounts && google.accounts.oauth2) { cb(); return; }
-
-          if (waited >= 15000) { showToast("โหลด Google Sign-In ไม่สำเร็จ — ตรวจอินเทอร์เน็ตหรือสคริปต์ถูกบล็อก"); return; }
-
+          const g = app.google || (win && win.google) || (typeof google !== "undefined" ? google : null);
+          if (g && g.accounts && g.accounts.oauth2) { cb(); return; }
+          if (waited >= 15000) { app.showToast("โหลด Google Sign-In ไม่สำเร็จ — ตรวจอินเทอร์เน็ตหรือสคริปต์ถูกบล็อก"); return; }
           waited += 200;
-
-          setTimeout(poll, 200);
-
+          setTimer(poll, 200);
         })();
-
       }
 
       function authSessionFlag(key) {
-
-        try { if (typeof sessionStorage !== "undefined" && sessionStorage.getItem) return sessionStorage.getItem(key); } catch (_) {}
-
+        try {
+          const store = app.sessionStorage || (typeof sessionStorage !== "undefined" ? sessionStorage : null);
+          if (store && store.getItem) return store.getItem(key);
+        } catch (_) {}
         return null;
-
       }
 
       function authSessionSetFlag(key, val) {
-
-        try { if (typeof sessionStorage !== "undefined" && sessionStorage.setItem) sessionStorage.setItem(key, val); } catch (_) {}
-
+        try {
+          const store = app.sessionStorage || (typeof sessionStorage !== "undefined" ? sessionStorage : null);
+          if (store && store.setItem) store.setItem(key, val);
+        } catch (_) {}
       }
 
       function authSessionClearFlag(key) {
-
-        try { if (typeof sessionStorage !== "undefined" && sessionStorage.removeItem) sessionStorage.removeItem(key); } catch (_) {}
-
+        try {
+          const store = app.sessionStorage || (typeof sessionStorage !== "undefined" ? sessionStorage : null);
+          if (store && store.removeItem) store.removeItem(key);
+        } catch (_) {}
       }
 
       function buildSilentAuthUrl() {
-
-        if (typeof location === "undefined" || !location.origin || !location.pathname) return null;
-
+        const loc = app.location || (typeof location !== "undefined" ? location : null);
+        if (!loc || !loc.origin || !loc.pathname) return null;
+        const cryptoApi = app.crypto || (typeof crypto !== "undefined" ? crypto : null);
         let nonce = "";
-
-        if (typeof crypto !== "undefined" && crypto.getRandomValues) {
-
+        if (cryptoApi && cryptoApi.getRandomValues) {
           const bytes = new Uint8Array(12);
-
-          crypto.getRandomValues(bytes);
-
+          cryptoApi.getRandomValues(bytes);
           nonce = Array.from(bytes).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
-
         } else {
-
           while (nonce.length < 24) nonce += (Math.random() + 1).toString(16).slice(2);
-
           nonce = nonce.slice(0, 24);
-
         }
-
         authSessionSetFlag('gdv_silent_state', nonce);
-
-        authSessionSetFlag('gdv_silent_hash', location.hash || '');
-
+        authSessionSetFlag('gdv_silent_hash', loc.hash || '');
         // implicit flow แบบ full-page: เบราว์เซอร์ไม่บล็อกเพราะไม่ใช่ popup จึงทำงานได้โดยไม่ต้องมี gesture
         return "https://accounts.google.com/o/oauth2/v2/auth?response_type=token&prompt=none" +
-          "&client_id=" + encodeURIComponent(clientId) +
-          "&redirect_uri=" + encodeURIComponent(location.origin + location.pathname) +
+          "&client_id=" + encodeURIComponent(app.clientId) +
+          "&redirect_uri=" + encodeURIComponent(loc.origin + loc.pathname) +
           "&scope=" + encodeURIComponent(AUTH_SCOPE) +
           "&include_granted_scopes=true" +
           "&state=" + nonce;
-
       }
 
       function consumeAuthFragment() {
-
-        if (typeof location === "undefined" || !location.hash) return false;
-
-        const frag = location.hash;
-
+        const loc = app.location || (typeof location !== "undefined" ? location : null);
+        const hist = app.history || (typeof history !== "undefined" ? history : null);
+        if (!loc || !loc.hash) return false;
+        const frag = loc.hash;
         // app hash (#/f/...) ไม่มีรูปแบบ OAuth response ต้องไม่ถูกแตะ
         if (frag.indexOf("access_token=") < 0 && frag.indexOf("error=") < 0) return false;
-
         const params = new URLSearchParams(frag.replace(/^#/, ""));
-
         const savedState = authSessionFlag('gdv_silent_state');
-
         if (!savedState || params.get("state") !== savedState) {
-
           // fragment เก่าหรือแปลกปลอม (state ไม่ตรง) → ล้างทิ้ง ไม่กิน token เป็นของเรา
-          try { if (typeof history !== "undefined" && history.replaceState) history.replaceState(null, "", location.pathname + (location.search || "")); } catch (_) {}
-
+          try { if (hist && hist.replaceState) hist.replaceState(null, "", loc.pathname + (loc.search || "")); } catch (_) {}
           return false;
-
         }
-
         const savedHash = authSessionFlag('gdv_silent_hash');
-
         authSessionClearFlag('gdv_silent_state');
-
         authSessionClearFlag('gdv_silent_hash');
-
         const token = params.get("access_token");
-
         finishTokenRequest(token ? { access_token: token, expires_in: Number(params.get("expires_in")) || undefined } : null);
-
         // replaceState ครั้งเดียว: ล้าง OAuth fragment ออก และคืน deep link (#/...) ที่เปิดค้างไว้
         // พร้อมกัน เพื่อไม่ให้ fragment รูปแบบ Google ค้างใน URL จนรีโหลดแล้ว parse ซ้ำ
-        if (typeof history !== "undefined" && history.replaceState) {
-
+        if (hist && hist.replaceState) {
           const restore = savedHash && savedHash.charAt(0) === "#" && savedHash.charAt(1) === "/";
-
-          try { history.replaceState(null, "", location.pathname + (location.search || "") + (restore ? savedHash : "")); } catch (_) {}
-
+          try { hist.replaceState(null, "", loc.pathname + (loc.search || "") + (restore ? savedHash : "")); } catch (_) {}
         }
-
         return !!token;
-
       }
 
       function finishTokenRequest(resp) {
+        const win = app.window || (typeof window !== "undefined" ? window : null);
+        const CustomEv = app.CustomEvent || (typeof CustomEvent !== "undefined" ? CustomEvent : null);
         if (resp && !resp.error && resp.access_token) {
-          accessToken = resp.access_token;
-          tokenExpiry = Date.now() + (resp.expires_in || 3600) * 1000;
-          lsSet('gdv_auth_remember', clientId);
-          if (clientId) {
-            authSessionSetFlag('gdv_token_' + clientId, accessToken);
-            authSessionSetFlag('gdv_token_exp_' + clientId, String(tokenExpiry));
+          app.accessToken = resp.access_token;
+          app.tokenExpiry = (app.Date || Date).now() + (resp.expires_in || 3600) * 1000;
+          app.lsSet('gdv_auth_remember', app.clientId);
+          if (app.clientId) {
+            authSessionSetFlag('gdv_token_' + app.clientId, app.accessToken);
+            authSessionSetFlag('gdv_token_exp_' + app.clientId, String(app.tokenExpiry));
           }
           // ได้ token จากช่องทางอื่น (popup/gesture) เมื่อมี state เงียบค้างจากรอบก่อน → ล้างทิ้ง
           // ไม่งั้นรีโหลดถัดไปโดน loop guard ข้าม redirect เงียบตลอด ทั้งที่เชื่อมต่อสำเร็จแล้ว
@@ -252,20 +197,20 @@
           authSessionClearFlag('gdv_silent_hash');
           fetchUserProfile();
         } else {
-          accessToken = null;
-          tokenExpiry = 0;
-          userProfile = null;
-          if (clientId) {
-            authSessionClearFlag('gdv_token_' + clientId);
-            authSessionClearFlag('gdv_token_exp_' + clientId);
-            authSessionClearFlag('gdv_profile_' + clientId);
+          app.accessToken = null;
+          app.tokenExpiry = 0;
+          app.userProfile = null;
+          if (app.clientId) {
+            authSessionClearFlag('gdv_token_' + app.clientId);
+            authSessionClearFlag('gdv_token_exp_' + app.clientId);
+            authSessionClearFlag('gdv_profile_' + app.clientId);
           }
         }
-        refreshAuthUI(!!accessToken);
-        try{window.dispatchEvent(new CustomEvent("gdv-auth",{detail:{signedIn:!!accessToken}}));}catch(_){}
-        const resolve = tokenResolver;
-        tokenResolver = null;
-        if (resolve) resolve(accessToken);
+        refreshAuthUI(!!app.accessToken);
+        try { if (win && win.dispatchEvent && CustomEv) win.dispatchEvent(new CustomEv("gdv-auth", { detail: { signedIn: !!app.accessToken } })); } catch (_) {}
+        const resolve = app.tokenResolver;
+        app.tokenResolver = null;
+        if (resolve) resolve(app.accessToken);
       }
 
       const WORKER_AUTH_BASE = 'https://google-drive-file-viewer.missnlpp9.workers.dev';
@@ -276,44 +221,52 @@
       let workerRefreshFailures = 0;
 
       function scheduleWorkerAutoRefresh(expiresInSec) {
-        if (workerRefreshTimer) { clearTimeout(workerRefreshTimer); workerRefreshTimer = null; }
-        if (!lsGet(WORKER_SESSION_KEY) || typeof fetch !== 'function') return;
+        const setTimer = app.setTimeout || setTimeout;
+        const clearTimer = app.clearTimeout || clearTimeout;
+        const fetchFn = app.fetch || (typeof fetch === 'function' ? fetch : null);
+        if (workerRefreshTimer) { clearTimer(workerRefreshTimer); workerRefreshTimer = null; }
+        if (!app.lsGet(WORKER_SESSION_KEY) || typeof fetchFn !== 'function') return;
         const waitMs = Math.max(60000, ((Number(expiresInSec) || 3600) - 300) * 1000);
-        workerRefreshTimer = setTimeout(function () {
+        workerRefreshTimer = setTimer(function () {
           workerRefreshTimer = null;
           refreshWorkerSession();
         }, waitMs);
       }
 
       function scheduleWorkerRetryRefresh(overrideDelayMs) {
-        if (workerRefreshTimer) { clearTimeout(workerRefreshTimer); workerRefreshTimer = null; }
-        if (!lsGet(WORKER_SESSION_KEY) || typeof fetch !== 'function') return;
+        const setTimer = app.setTimeout || setTimeout;
+        const clearTimer = app.clearTimeout || clearTimeout;
+        const fetchFn = app.fetch || (typeof fetch === 'function' ? fetch : null);
+        if (workerRefreshTimer) { clearTimer(workerRefreshTimer); workerRefreshTimer = null; }
+        if (!app.lsGet(WORKER_SESSION_KEY) || typeof fetchFn !== 'function') return;
         workerRefreshFailures += 1;
         const exp = Math.min(workerRefreshFailures - 1, 5);
         const computedMs = Math.min(WORKER_RETRY_MAX_MS, WORKER_RETRY_BASE_MS * Math.pow(2, exp));
         const waitMs = (Number.isFinite(overrideDelayMs) && overrideDelayMs > 0)
           ? Math.max(computedMs, Math.min(WORKER_RETRY_MAX_MS, Math.max(WORKER_RETRY_BASE_MS, overrideDelayMs)))
           : computedMs;
-        workerRefreshTimer = setTimeout(function () {
+        workerRefreshTimer = setTimer(function () {
           workerRefreshTimer = null;
           refreshWorkerSession();
         }, waitMs);
       }
 
       async function refreshWorkerSession() {
-        const sessionToken = lsGet(WORKER_SESSION_KEY);
-        if (!sessionToken || typeof fetch !== 'function') return null;
+        const clearTimer = app.clearTimeout || clearTimeout;
+        const fetchFn = app.fetch || (typeof fetch === 'function' ? fetch : null);
+        const sessionToken = app.lsGet(WORKER_SESSION_KEY);
+        if (!sessionToken || typeof fetchFn !== 'function') return null;
         try {
-          const res = await fetch(WORKER_AUTH_BASE + '/auth/refresh', {
+          const res = await fetchFn(WORKER_AUTH_BASE + '/auth/refresh', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ sessionToken: sessionToken }),
             cache: 'no-store'
           });
           if (res.status === 401) {
-            if (workerRefreshTimer) { clearTimeout(workerRefreshTimer); workerRefreshTimer = null; }
+            if (workerRefreshTimer) { clearTimer(workerRefreshTimer); workerRefreshTimer = null; }
             workerRefreshFailures = 0;
-            lsRemove(WORKER_SESSION_KEY);
+            if (typeof app.lsRemove === 'function') app.lsRemove(WORKER_SESSION_KEY);
             finishTokenRequest(null);
             return null;
           }
@@ -325,7 +278,7 @@
             return null;
           }
           const data = await res.json();
-          if (data && data.sessionToken) lsSet(WORKER_SESSION_KEY, data.sessionToken);
+          if (data && data.sessionToken) app.lsSet(WORKER_SESSION_KEY, data.sessionToken);
           if (data && data.access_token) {
             workerRefreshFailures = 0;
             finishTokenRequest({ access_token: data.access_token, expires_in: data.expires_in || 3600 });
@@ -340,12 +293,14 @@
       }
 
       function revokeWorkerSession() {
-        if (workerRefreshTimer) { clearTimeout(workerRefreshTimer); workerRefreshTimer = null; }
+        const clearTimer = app.clearTimeout || clearTimeout;
+        const fetchFn = app.fetch || (typeof fetch === 'function' ? fetch : null);
+        if (workerRefreshTimer) { clearTimer(workerRefreshTimer); workerRefreshTimer = null; }
         workerRefreshFailures = 0;
-        const sessionToken = lsGet(WORKER_SESSION_KEY);
-        lsRemove(WORKER_SESSION_KEY);
-        if (sessionToken && typeof fetch === 'function') {
-          fetch(WORKER_AUTH_BASE + '/auth/revoke', {
+        const sessionToken = app.lsGet(WORKER_SESSION_KEY);
+        if (typeof app.lsRemove === 'function') app.lsRemove(WORKER_SESSION_KEY);
+        if (sessionToken && typeof fetchFn === 'function') {
+          fetchFn(WORKER_AUTH_BASE + '/auth/revoke', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ sessionToken: sessionToken }),
@@ -362,28 +317,35 @@
           // By default, fallback immediately (0ms) to standard GIS tokenClient (initTokenClient)
           // which does NOT use gsi/transform and logs in cleanly across 100% of browsers.
           // Explicit opt-in via ?code_flow=1 is supported for environments that test Worker OAuth code exchange.
-          const allowPopupCode = typeof location !== 'undefined' && location.search && location.search.includes('code_flow=1');
+          const loc = app.location || (typeof location !== 'undefined' ? location : null);
+          const win = app.window || (typeof window !== 'undefined' ? window : null);
+          const g = app.google || (win && win.google) || (typeof google !== 'undefined' ? google : null);
+          const fetchFn = app.fetch || (typeof fetch === 'function' ? fetch : null);
+          const setTimer = app.setTimeout || setTimeout;
+          const clearTimer = app.clearTimeout || clearTimeout;
+          const allowPopupCode = loc && loc.search && loc.search.includes('code_flow=1');
           if (!allowPopupCode) {
             resolve({ fallback: true });
             return;
           }
-          if (typeof fetch !== 'function' || !google || !google.accounts || !google.accounts.oauth2 || typeof google.accounts.oauth2.initCodeClient !== 'function') {
+          if (typeof fetchFn !== 'function' || !g || !g.accounts || !g.accounts.oauth2 || typeof g.accounts.oauth2.initCodeClient !== 'function') {
             resolve({ fallback: true });
             return;
           }
           let settled = false;
+          let watchdog = null;
           function done(res) {
             if (settled) return;
             settled = true;
-            if (watchdog) clearTimeout(watchdog);
+            if (watchdog) clearTimer(watchdog);
             resolve(res);
           }
-          const watchdog = setTimeout(function () {
+          watchdog = setTimer(function () {
             done({ fallback: true });
           }, 6000);
           try {
-            const codeClient = google.accounts.oauth2.initCodeClient({
-              client_id: clientId,
+            const codeClient = g.accounts.oauth2.initCodeClient({
+              client_id: app.clientId,
               scope: AUTH_SCOPE,
               ux_mode: 'popup',
               access_type: 'offline',
@@ -391,7 +353,7 @@
               callback: async function (resp) {
                 if (!resp || resp.error || !resp.code) { done({ token: null }); return; }
                 try {
-                  const ex = await fetch(WORKER_AUTH_BASE + '/auth/exchange', {
+                  const ex = await fetchFn(WORKER_AUTH_BASE + '/auth/exchange', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ code: resp.code, redirectUri: 'postmessage' }),
@@ -400,7 +362,7 @@
                   if (ex.status === 503) { done({ fallback: true }); return; }
                   if (!ex.ok) { done({ token: null }); return; }
                   const data = await ex.json();
-                  if (data && data.sessionToken) lsSet(WORKER_SESSION_KEY, data.sessionToken);
+                  if (data && data.sessionToken) app.lsSet(WORKER_SESSION_KEY, data.sessionToken);
                   if (data && data.access_token) {
                     finishTokenRequest({ access_token: data.access_token, expires_in: data.expires_in || 3600 });
                     scheduleWorkerAutoRefresh(data.expires_in || 3600);
@@ -420,24 +382,29 @@
       }
 
       function initTokenClient() {
-        if (!clientId) return;
+        if (!app.clientId) return;
+        const doc = app.document || (typeof document !== "undefined" ? document : null);
+        const loc = app.location || (typeof location !== "undefined" ? location : null);
+        const win = app.window || (typeof window !== "undefined" ? window : null);
+        const CustomEv = app.CustomEvent || (typeof CustomEvent !== "undefined" ? CustomEvent : null);
+        const fetchFn = app.fetch || (typeof fetch === 'function' ? fetch : null);
 
         // ฟื้นฟู token จาก sessionStorage (กรณีผู้ใช้กด F5 / refresh ในแท็บเดิม)
         // เพื่อไม่ต้องโหลดหน้าใหม่ ไม่ต้องเด้ง redirect และไม่หลุดออกจากระบบ
-        if (!accessToken) {
-          const savedTok = authSessionFlag('gdv_token_' + clientId);
-          const savedExp = Number(authSessionFlag('gdv_token_exp_' + clientId)) || 0;
-          if (savedTok && Date.now() < savedExp - 30000) {
-            accessToken = savedTok;
-            tokenExpiry = savedExp;
-            authRestoreAttempted = true;
-            const savedProfileStr = authSessionFlag('gdv_profile_' + clientId);
+        if (!app.accessToken) {
+          const savedTok = authSessionFlag('gdv_token_' + app.clientId);
+          const savedExp = Number(authSessionFlag('gdv_token_exp_' + app.clientId)) || 0;
+          if (savedTok && (app.Date || Date).now() < savedExp - 30000) {
+            app.accessToken = savedTok;
+            app.tokenExpiry = savedExp;
+            app.authRestoreAttempted = true;
+            const savedProfileStr = authSessionFlag('gdv_profile_' + app.clientId);
             if (savedProfileStr) {
-              try { userProfile = JSON.parse(savedProfileStr); } catch (_) {}
+              try { app.userProfile = JSON.parse(savedProfileStr); } catch (_) {}
             }
             fetchUserProfile();
             refreshAuthUI(true);
-            try { window.dispatchEvent(new CustomEvent("gdv-auth", { detail: { signedIn: true } })); } catch (_) {}
+            try { if (win && win.dispatchEvent && CustomEv) win.dispatchEvent(new CustomEv("gdv-auth", { detail: { signedIn: true } })); } catch (_) {}
           }
         }
 
@@ -448,38 +415,39 @@
 
         const fragOk = consumeAuthFragment();
 
-        if (!authRestoreAttempted && !accessToken && !fragOk && typeof fetch === 'function' && lsGet('gdv_auth_session')) {
-          authRestoreAttempted = true;
+        if (!app.authRestoreAttempted && !app.accessToken && !fragOk && typeof fetchFn === 'function' && app.lsGet('gdv_auth_session')) {
+          app.authRestoreAttempted = true;
           refreshWorkerSession();
-        } else if (!authRestoreAttempted && !accessToken && !fragOk && lsGet('gdv_auth_remember') === clientId) {
-          authRestoreAttempted = true;
+        } else if (!app.authRestoreAttempted && !app.accessToken && !fragOk && app.lsGet('gdv_auth_remember') === app.clientId) {
+          app.authRestoreAttempted = true;
           // รอบก่อนยังไม่ได้คำตอบ (state ค้างใน sessionStorage) → ห้ามยิง redirect ซ้ำ
           // ให้ปุ่ม reconnect หรือคลิกแรกด้านล่างรับงานต่อ
           if (!pendingSilent) {
             const url = buildSilentAuthUrl();
             // full-page redirect ไม่ต้องอาศัย user gesture เหมือน popup ที่ Chromium บล็อกตอนโหลดหน้า
-            try { if (url) location.replace(url); }
+            try { if (url && loc) loc.replace(url); }
             catch (_) { finishTokenRequest(null); }
           }
         }
 
         waitForGis(function () {
-          tokenClient = google.accounts.oauth2.initTokenClient({
-            client_id: clientId,
+          const g = app.google || (win && win.google) || (typeof google !== 'undefined' ? google : null);
+          app.tokenClient = g.accounts.oauth2.initTokenClient({
+            client_id: app.clientId,
             scope: AUTH_SCOPE,
             callback: finishTokenRequest,
             error_callback: function () { finishTokenRequest(null); }
           });
-          refreshAuthUI(!!accessToken);
+          refreshAuthUI(!!app.accessToken);
 
           // คลิกแรกของหน้า = user gesture → popup อนุญาต → เชื่อมต่อเงียบ ๆ กลับมาเอง
           // จำกัดหนึ่งครั้งต่อหน้า (authGestureHooked) และเฉพาะผู้ใช้ที่เคยจำการเชื่อมต่อไว้
-          if (!authGestureHooked && typeof document !== "undefined" && document.addEventListener) {
-            authGestureHooked = true;
-            document.addEventListener("pointerdown", function () {
-              if (accessToken || !tokenClient) return;
-              if (lsGet('gdv_auth_remember') !== clientId) return;
-              try { tokenClient.requestAccessToken({prompt: ''}); }
+          if (!app.authGestureHooked && doc && doc.addEventListener) {
+            app.authGestureHooked = true;
+            doc.addEventListener("pointerdown", function () {
+              if (app.accessToken || !app.tokenClient) return;
+              if (app.lsGet('gdv_auth_remember') !== app.clientId) return;
+              try { app.tokenClient.requestAccessToken({prompt: ''}); }
               catch (_) { finishTokenRequest(null); }
             }, { once: true });
           }
@@ -488,46 +456,50 @@
 
       function ensureToken(forceRefresh) {
         return new Promise(function (resolve) {
+          const loc = app.location || (typeof location !== 'undefined' ? location : null);
+          const win = app.window || (typeof window !== 'undefined' ? window : null);
+          const g = app.google || (win && win.google) || (typeof google !== 'undefined' ? google : null);
+          const fetchFn = app.fetch || (typeof fetch === 'function' ? fetch : null);
           if (forceRefresh) {
-            accessToken = null;
-            tokenExpiry = 0;
-            userProfile = null;
-            if (clientId) {
-              authSessionClearFlag('gdv_token_' + clientId);
-              authSessionClearFlag('gdv_token_exp_' + clientId);
-              authSessionClearFlag('gdv_profile_' + clientId);
+            app.accessToken = null;
+            app.tokenExpiry = 0;
+            app.userProfile = null;
+            if (app.clientId) {
+              authSessionClearFlag('gdv_token_' + app.clientId);
+              authSessionClearFlag('gdv_token_exp_' + app.clientId);
+              authSessionClearFlag('gdv_profile_' + app.clientId);
             }
             refreshAuthUI(false);
           }
-          if (accessToken && Date.now() < tokenExpiry - 60000) { resolve(accessToken); return; }
-          if (typeof fetch === 'function' && lsGet('gdv_auth_session')) {
+          if (app.accessToken && (app.Date || Date).now() < app.tokenExpiry - 60000) { resolve(app.accessToken); return; }
+          if (typeof fetchFn === 'function' && app.lsGet('gdv_auth_session')) {
             refreshWorkerSession().then(function (tok) {
               if (tok) { resolve(tok); return; }
-              if (!tokenClient || tokenResolver) { resolve(null); return; }
-              tokenResolver = resolve;
-              const remembered = lsGet('gdv_auth_remember') === clientId;
-              try { tokenClient.requestAccessToken({prompt: accessToken || remembered ? '' : 'consent'}); }
+              if (!app.tokenClient || app.tokenResolver) { resolve(null); return; }
+              app.tokenResolver = resolve;
+              const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
+              try { app.tokenClient.requestAccessToken({prompt: app.accessToken || remembered ? '' : 'consent'}); }
               catch (_) { finishTokenRequest(null); }
             });
             return;
           }
-          const allowPopupCode = typeof location !== 'undefined' && location.search && location.search.includes('code_flow=1');
-          if (allowPopupCode && typeof fetch === 'function' && !forceRefresh && google && google.accounts && google.accounts.oauth2 && typeof google.accounts.oauth2.initCodeClient === 'function') {
+          const allowPopupCode = loc && loc.search && loc.search.includes('code_flow=1');
+          if (allowPopupCode && typeof fetchFn === 'function' && !forceRefresh && g && g.accounts && g.accounts.oauth2 && typeof g.accounts.oauth2.initCodeClient === 'function') {
             signInWithWorkerCode().then(function (out) {
               if (out && out.token) { resolve(out.token); return; }
               if (out && out.fallback) {
-                if (tokenClient) {
-                  tokenResolver = resolve;
-                  const remembered = lsGet('gdv_auth_remember') === clientId;
-                  try { tokenClient.requestAccessToken({prompt: accessToken || remembered ? '' : 'consent'}); }
+                if (app.tokenClient) {
+                  app.tokenResolver = resolve;
+                  const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
+                  try { app.tokenClient.requestAccessToken({prompt: app.accessToken || remembered ? '' : 'consent'}); }
                   catch (_) { finishTokenRequest(null); }
                   return;
                 }
                 waitForGis(function () {
-                  if (tokenClient) {
-                    tokenResolver = resolve;
-                    const remembered = lsGet('gdv_auth_remember') === clientId;
-                    try { tokenClient.requestAccessToken({prompt: accessToken || remembered ? '' : 'consent'}); }
+                  if (app.tokenClient) {
+                    app.tokenResolver = resolve;
+                    const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
+                    try { app.tokenClient.requestAccessToken({prompt: app.accessToken || remembered ? '' : 'consent'}); }
                     catch (_) { finishTokenRequest(null); }
                   } else {
                     resolve(null);
@@ -539,12 +511,12 @@
             });
             return;
           }
-          if (!tokenClient) {
+          if (!app.tokenClient) {
             waitForGis(function () {
-              if (tokenClient && !tokenResolver) {
-                tokenResolver = resolve;
-                const remembered = lsGet('gdv_auth_remember') === clientId;
-                try { tokenClient.requestAccessToken({prompt: accessToken || remembered ? '' : 'consent'}); }
+              if (app.tokenClient && !app.tokenResolver) {
+                app.tokenResolver = resolve;
+                const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
+                try { app.tokenClient.requestAccessToken({prompt: app.accessToken || remembered ? '' : 'consent'}); }
                 catch (_) { finishTokenRequest(null); }
               } else {
                 resolve(null);
@@ -552,10 +524,10 @@
             });
             return;
           }
-          if (tokenResolver) { resolve(null); return; }
-          tokenResolver = resolve;
-          const remembered = lsGet('gdv_auth_remember') === clientId;
-          try { tokenClient.requestAccessToken({prompt: accessToken || remembered ? '' : 'consent'}); }
+          if (app.tokenResolver) { resolve(null); return; }
+          app.tokenResolver = resolve;
+          const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
+          try { app.tokenClient.requestAccessToken({prompt: app.accessToken || remembered ? '' : 'consent'}); }
           catch (_) { finishTokenRequest(null); }
         });
       }
@@ -563,113 +535,78 @@
       function switchGoogleAccount() {
         // เปิดหน้าเลือกบัญชีของ Google แล้วคืน token ของบัญชีที่เลือก (null ถ้าถูกยกเลิก)
         return new Promise(function (resolve) {
-          if (!tokenClient || tokenResolver) { resolve(null); return; }
-          tokenResolver = resolve;
-          try { tokenClient.requestAccessToken({prompt: "select_account"}); }
+          if (!app.tokenClient || app.tokenResolver) { resolve(null); return; }
+          app.tokenResolver = resolve;
+          try { app.tokenClient.requestAccessToken({prompt: "select_account"}); }
           catch (_) { finishTokenRequest(null); }
         });
       }
 
       async function fetchUserProfile() {
-
-        if (!accessToken) return;
-        const profileToken = accessToken;
-
+        const fetchFn = app.fetch || (typeof fetch === "function" ? fetch : null);
+        if (!app.accessToken || typeof fetchFn !== "function") return;
+        const profileToken = app.accessToken;
         try {
-
-          const res = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-
-            headers: { Authorization: "Bearer " + accessToken }
-
+          const res = await fetchFn("https://www.googleapis.com/oauth2/v3/userinfo", {
+            headers: { Authorization: "Bearer " + app.accessToken }
           });
-
           if (res.ok) {
             const profile = await res.json();
-            if (accessToken === profileToken) {
-              userProfile = profile;
-              if (clientId) {
-                authSessionSetFlag('gdv_profile_' + clientId, JSON.stringify(profile));
+            if (app.accessToken === profileToken) {
+              app.userProfile = profile;
+              if (app.clientId) {
+                authSessionSetFlag('gdv_profile_' + app.clientId, JSON.stringify(profile));
               }
               refreshAuthUI(true);
             }
           }
-
         } catch (_) {}
-
       }
 
       function refreshAuthUI(signedIn) {
-
-        if (signedIn && userProfile) {
-
-          userInfo.innerHTML =
-
-            '<img src="' + escapeAttr(userProfile.picture) + '" alt="" />' +
-
+        const doc = app.document || (typeof document !== "undefined" ? document : null);
+        if (signedIn && app.userProfile) {
+          app.userInfo.innerHTML =
+            '<img src="' + app.escapeAttr(app.userProfile.picture) + '" alt="" />' +
             '<div class="user-text">' +
-
-              '<div class="user-name">' + escapeHtml(userProfile.name || "ผู้ใช้") + '</div>' +
-
-              '<div class="user-email">' + escapeHtml(userProfile.email || "") + '</div>' +
-
+              '<div class="user-name">' + app.escapeHtml(app.userProfile.name || "ผู้ใช้") + '</div>' +
+              '<div class="user-email">' + app.escapeHtml(app.userProfile.email || "") + '</div>' +
             '</div>';
-
-          authBtnText.textContent = "ออกจากระบบ";
-
+          app.authBtnText.textContent = "ออกจากระบบ";
         } else if (signedIn) {
-
-          userInfo.innerHTML = '<span class="auth-placeholder">ลงชื่อเข้าใช้แล้ว ✓</span>';
-
-          authBtnText.textContent = "ออกจากระบบ";
-
+          app.userInfo.innerHTML = '<span class="auth-placeholder">ลงชื่อเข้าใช้แล้ว ✓</span>';
+          app.authBtnText.textContent = "ออกจากระบบ";
         } else {
-
-          const remembered = lsGet('gdv_auth_remember') === clientId;
-          userInfo.innerHTML = '<span class="auth-placeholder">' + (remembered ? 'จำการเชื่อมต่อ Google ไว้แล้ว · กดเชื่อมต่ออีกครั้งหากเบราว์เซอร์ไม่อนุญาตให้อัตโนมัติ' : 'ยังไม่ได้ลงชื่อเข้าใช้ Google') + '</span>';
-          authBtnText.textContent = remembered ? "เชื่อมต่อ Google อีกครั้ง" : "ลงชื่อเข้าใช้ Google";
-
+          const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
+          app.userInfo.innerHTML = '<span class="auth-placeholder">' + (remembered ? 'จำการเชื่อมต่อ Google ไว้แล้ว · กดเชื่อมต่ออีกครั้งหากเบราว์เซอร์ไม่อนุญาตให้อัตโนมัติ' : 'ยังไม่ได้ลงชื่อเข้าใช้ Google') + '</span>';
+          app.authBtnText.textContent = remembered ? "เชื่อมต่อ Google อีกครั้ง" : "ลงชื่อเข้าใช้ Google";
         }
-        if (signedIn && accessToken) {
-          if (typeof document !== "undefined" && document.getElementById("driveShortcuts") && typeof loadSharedDrives === "function") {
+        if (signedIn && app.accessToken) {
+          if (doc && doc.getElementById("driveShortcuts") && typeof loadSharedDrives === "function") {
             loadSharedDrives(false).catch(function () {});
           }
         } else {
           if (typeof invalidateFolderCache === "function") invalidateFolderCache();
           if (typeof clearSharedDrivesUI === "function") clearSharedDrivesUI();
         }
-
       }
 
       function extractId(raw) {
-
-              if (!raw) return null;
-
-              // ลบช่องว่าง/นิวไลน์/แท็บทั้งหมดก่อน parse (กันลิงก์จาก Messenger/LINE ที่มีช่องว่างแทรก)
-
-              const url = String(raw).replace(/\s+/g, "").trim();
-
-              if (!url) return null;
-
+        if (!raw) return null;
+        // ลบช่องว่าง/นิวไลน์/แท็บทั้งหมดก่อน parse (กันลิงก์จาก Messenger/LINE ที่มีช่องว่างแทรก)
+        const url = String(raw).replace(/\s+/g, "").trim();
+        if (!url) return null;
         let m = url.match(/\/drive\/folders\/([a-zA-Z0-9_-]{20,})/); if (m) return m[1];
-
         m = url.match(/\/d\/([a-zA-Z0-9_-]{20,})/); if (m) return m[1];
-
         m = url.match(/[?&#]id=([a-zA-Z0-9_-]{20,})/); if (m) return m[1];
-
         if (!/\s/.test(url) && /^[a-zA-Z0-9_-]{20,}$/.test(url)) return url;
-
         return null;
-
       }
 
       function authParams() {
-
-        if (accessToken) return { mode: "bearer", headers: { Authorization: "Bearer " + accessToken } };
-
-        if (apiKey) return { mode: "key" };
-
+        if (app.accessToken) return { mode: "bearer", headers: { Authorization: "Bearer " + app.accessToken } };
+        if (app.apiKey) return { mode: "key" };
         return { mode: "none" };
-
       }
 
       async function openFolderAndReveal(folderId, folderName) {
@@ -677,50 +614,55 @@
       }
 
       function saveFolderPosition() {
-        if (!displayedFolderId) return;
-        const search = document.getElementById("fileSearch");
-        folderPositions.set(displayedFolderId, { y: window.scrollY, query: search ? search.value : "" });
+        if (!app.displayedFolderId) return;
+        const doc = app.document || (typeof document !== "undefined" ? document : null);
+        const win = app.window || (typeof window !== "undefined" ? window : null);
+        const search = doc ? doc.getElementById("fileSearch") : null;
+        app.folderPositions.set(app.displayedFolderId, { y: win ? win.scrollY : 0, query: search ? search.value : "" });
       }
 
       function loadFavoriteFolders() {
         try {
-          const data = JSON.parse(lsGet("gdv_favorites") || "[]");
+          const data = JSON.parse(app.lsGet("gdv_favorites") || "[]");
           return Array.isArray(data) ? data.filter(x => x && typeof x.id === "string" && /^[\w-]+$/.test(x.id) && typeof x.name === "string") : [];
         } catch (_) { return []; }
       }
 
       function renderFavoriteFolders() {
-        let section = document.getElementById("favoriteFolders");
-        const drawerMount = document.getElementById("myLibraryContent");
+        const doc = app.document || document;
+        const win = app.window || (typeof window !== "undefined" ? window : null);
+        const ls = app.localStorage || (typeof localStorage !== "undefined" ? localStorage : null);
+        let section = doc.getElementById("favoriteFolders");
+        const drawerMount = doc.getElementById("myLibraryContent");
         if (!section) {
-          section = document.createElement("section");
+          section = doc.createElement("section");
           section.id = "favoriteFolders";
           section.className = "favorite-folders";
           if (drawerMount) drawerMount.appendChild(section);
-          else document.getElementById("browserCard").before(section);
+          else doc.getElementById("browserCard").before(section);
         } else if (drawerMount && section.parentElement !== drawerMount) {
           drawerMount.appendChild(section);
         }
         section.innerHTML = '<h3>★ รายการโปรด</h3><p>บันทึกในเบราว์เซอร์นี้ · เปิดโฟลเดอร์แล้วกด ☆ เพื่อเพิ่ม</p>';
         const favs = loadFavoriteFolders();
         if (!favs.length) {
-          if (window.updateMyLibraryBadge) window.updateMyLibraryBadge();
+          if (win && win.updateMyLibraryBadge) win.updateMyLibraryBadge();
           return;
         }
-        const grid = document.createElement("div");
+        const grid = doc.createElement("div");
         grid.className = "resume-grid";
         favs.forEach(item => {
-          const row = document.createElement("div");
+          const row = doc.createElement("div");
           row.className = "favorite-folder resume-card";
-          const open = document.createElement("button");
+          const open = doc.createElement("button");
           open.type = "button";
           open.className = "resume-btn";
           const safeName = (item.name || "").replace(/[<>&"']/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[s]));
-          const savedCover = readPersonalData().covers.find(x => x.id === item.id);
+          const savedCover = app.readPersonalData().covers.find(x => x.id === item.id);
           const coverFileId = savedCover ? savedCover.fileId : null;
           const rawCachedThumb = coverFileId ? (function () {
-            if (typeof mediaThumbs !== "undefined" && mediaThumbs && mediaThumbs[coverFileId]) return mediaThumbs[coverFileId];
-            try { return localStorage.getItem("gdv_thumb_" + coverFileId); } catch (_) { return null; }
+            if (app.mediaThumbs && app.mediaThumbs[coverFileId]) return app.mediaThumbs[coverFileId];
+            try { return ls ? ls.getItem("gdv_thumb_" + coverFileId) : null; } catch (_) { return null; }
           })() : null;
           const safeThumbUrl = coverFileId
             ? (sanitizeThumbUrl(rawCachedThumb) || sanitizeThumbUrl("https://drive.google.com/thumbnail?id=" + encodeURIComponent(coverFileId) + "&sz=w320"))
@@ -737,19 +679,19 @@
             </div>
           `;
           open.onclick = () => {
-            if (window.closeMyLibraryDrawer) window.closeMyLibraryDrawer();
-            navStack = [{ id: item.id, name: item.name }];
+            if (win && win.closeMyLibraryDrawer) win.closeMyLibraryDrawer();
+            app.navStack = [{ id: item.id, name: item.name }];
             pushHash(item.id);
             openFolderAndReveal(item.id, item.name);
           };
-          const remove = document.createElement("button");
+          const remove = doc.createElement("button");
           remove.type = "button";
           remove.className = "favorite-remove-btn";
           remove.textContent = "×";
           remove.setAttribute("aria-label", "ลบ " + item.name + " จากรายการโปรด");
           remove.onclick = (e) => {
             e.stopPropagation();
-            lsSet("gdv_favorites", JSON.stringify(loadFavoriteFolders().filter(x => x.id !== item.id)));
+            app.lsSet("gdv_favorites", JSON.stringify(loadFavoriteFolders().filter(x => x.id !== item.id)));
             renderFavoriteFolders();
             renderBreadcrumb();
           };
@@ -757,14 +699,15 @@
           grid.appendChild(row);
         });
         section.appendChild(grid);
-        if (window.updateMyLibraryBadge) window.updateMyLibraryBadge();
+        if (win && win.updateMyLibraryBadge) win.updateMyLibraryBadge();
       }
 
       function showFolderCoverStatus(target, failed) {
         if (!target.isConnected) return;
+        const doc = app.document || document;
         const previous = target.querySelector(".cover-status");
         if (previous) previous.remove();
-        const status = document.createElement(failed ? "button" : "span");
+        const status = doc.createElement(failed ? "button" : "span");
         status.className = "cover-status";
         status.textContent = failed ? "โหลดปกไม่สำเร็จ · ลองใหม่" : "ไม่มีภาพตัวอย่าง";
         if (failed) {
@@ -772,7 +715,7 @@
           status.onclick = event => {
             event.stopPropagation();
             status.remove();
-            folderCoverQueue.push(target);
+            app.folderCoverQueue.push(target);
             drainFolderCovers();
           };
         }
@@ -781,28 +724,31 @@
 
       // The static signal factory needs Safari 16+/Firefox 100+; build the same thing by hand.
       function abortSignalTimeout(ms) {
-        const c = new AbortController();
-        setTimeout(() => c.abort(), ms);
+        const AbortCtrl = app.AbortController || AbortController;
+        const setTimer = app.setTimeout || setTimeout;
+        const c = new AbortCtrl();
+        setTimer(() => c.abort(), ms);
         return c.signal;
       }
 
       function folderCacheKey(folderId, auth) {
         const mode = (auth && auth.mode) || "none";
-        const tokTail = (mode === "bearer" && typeof accessToken === "string" && accessToken)
-          ? accessToken.slice(-12)
+        const tokTail = (mode === "bearer" && typeof app.accessToken === "string" && app.accessToken)
+          ? app.accessToken.slice(-12)
           : mode;
         return tokTail + "::" + String(folderId || "");
       }
 
       async function findFolderCover(folderId) {
+        const fetchFn = app.fetch || fetch;
         const auth = authParams();
         if (auth.mode === "none") return null;
         const signal = abortSignalTimeout(12000);
-        const selected = readPersonalData().covers.find(item => item.id === folderId);
+        const selected = app.readPersonalData().covers.find(item => item.id === folderId);
         if (selected) {
           let url = "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(selected.fileId) + "?fields=thumbnailLink,mimeType";
-          if (auth.mode === "key") url += "&key=" + encodeURIComponent(apiKey);
-          const response = await fetch(url, { headers: auth.headers || {}, signal });
+          if (auth.mode === "key") url += "&key=" + encodeURIComponent(app.apiKey);
+          const response = await fetchFn(url, { headers: auth.headers || {}, signal });
           if (!response.ok) throw new Error("Selected cover unavailable");
           const file = await response.json();
           if (!file.thumbnailLink) throw new Error("Selected cover has no thumbnail");
@@ -816,8 +762,8 @@
           let url = "https://www.googleapis.com/drive/v3/files?q=" + encodeURIComponent(query) +
             "&orderBy=name&pageSize=100&fields=files(thumbnailLink,mimeType),nextPageToken" + driveFlags;
           if (pageToken) url += "&pageToken=" + encodeURIComponent(pageToken);
-          if (auth.mode === "key") url += "&key=" + encodeURIComponent(apiKey);
-          const response = await fetch(url, { headers: auth.headers || {}, signal });
+          if (auth.mode === "key") url += "&key=" + encodeURIComponent(app.apiKey);
+          const response = await fetchFn(url, { headers: auth.headers || {}, signal });
           if (!response.ok) throw new Error("Folder cover unavailable");
           const data = await response.json();
           const file = (data && data.files || []).find(f => f.thumbnailLink);
@@ -830,8 +776,8 @@
           const subQuery = "'" + folderId.replace(/'/g, "\\'") + "' in parents and trashed=false and mimeType='application/vnd.google-apps.folder'";
           let subUrl = "https://www.googleapis.com/drive/v3/files?q=" + encodeURIComponent(subQuery) +
             "&orderBy=name&pageSize=4&fields=files(id)" + driveFlags;
-          if (auth.mode === "key") subUrl += "&key=" + encodeURIComponent(apiKey);
-          const subRes = await fetch(subUrl, { headers: auth.headers || {}, signal });
+          if (auth.mode === "key") subUrl += "&key=" + encodeURIComponent(app.apiKey);
+          const subRes = await fetchFn(subUrl, { headers: auth.headers || {}, signal });
           if (subRes && subRes.ok) {
             const subData = await subRes.json().catch(() => null);
             const subs = (subData && subData.files) || [];
@@ -840,8 +786,8 @@
               const innerQ = "'" + String(sub.id).replace(/'/g, "\\'") + "' in parents and trashed=false and (mimeType contains 'image/' or mimeType contains 'video/')";
               let innerUrl = "https://www.googleapis.com/drive/v3/files?q=" + encodeURIComponent(innerQ) +
                 "&orderBy=name&pageSize=20&fields=files(thumbnailLink,mimeType)" + driveFlags;
-              if (auth.mode === "key") innerUrl += "&key=" + encodeURIComponent(apiKey);
-              const innerRes = await fetch(innerUrl, { headers: auth.headers || {}, signal });
+              if (auth.mode === "key") innerUrl += "&key=" + encodeURIComponent(app.apiKey);
+              const innerRes = await fetchFn(innerUrl, { headers: auth.headers || {}, signal });
               if (!innerRes || !innerRes.ok) continue;
               const innerData = await innerRes.json().catch(() => null);
               const innerFile = ((innerData && innerData.files) || []).find(f => f.thumbnailLink);
@@ -853,76 +799,85 @@
       }
 
       function observeFolderCovers(root) {
-        folderCoverObserved.forEach(el => {
+        app.folderCoverObserved.forEach(el => {
           if (!el.isConnected) {
-            folderCoverObserver.unobserve(el);
-            folderCoverObserved.delete(el);
+            app.folderCoverObserver.unobserve(el);
+            app.folderCoverObserved.delete(el);
           }
         });
         root.querySelectorAll("[data-folder-cover]").forEach(el => {
           if (el.dataset.coverObserved) return;
           el.dataset.coverObserved = "1";
-          if (folderCoverObserver) {
-            folderCoverObserved.add(el);
-            folderCoverObserver.observe(el);
-          } else folderCoverQueue.push(el);
+          if (app.folderCoverObserver) {
+            app.folderCoverObserved.add(el);
+            app.folderCoverObserver.observe(el);
+          } else app.folderCoverQueue.push(el);
         });
         drainFolderCovers();
       }
 
       function drainFolderCovers() {
-        while (folderCoverActive < 3 && folderCoverQueue.length) {
-          const target = folderCoverQueue.shift();
-          if (!target.isConnected || readPersonalData().hideCovers) continue;
+        const doc = app.document || (typeof document !== "undefined" ? document : null);
+        while (app.folderCoverActive < 3 && app.folderCoverQueue.length) {
+          const target = app.folderCoverQueue.shift();
+          if (!target.isConnected || app.readPersonalData().hideCovers) continue;
           const coverVersion = target.dataset.coverVersion;
-          folderCoverActive++;
+          app.folderCoverActive++;
           const id = target.dataset.folderCover;
-          const key = (accessToken || apiKey) + ":" + id;
-          let cached = folderCoverCache.get(key);
+          const key = (app.accessToken || app.apiKey) + ":" + id;
+          let cached = app.folderCoverCache.get(key);
           if (!cached || cached.expires < Date.now()) {
             cached = { expires: Date.now() + 1800000, value: findFolderCover(id) };
-            folderCoverCache.set(key, cached);
-            if (folderCoverCache.size > 600) folderCoverCache.delete(folderCoverCache.keys().next().value);
+            app.folderCoverCache.set(key, cached);
+            if (app.folderCoverCache.size > 600) app.folderCoverCache.delete(app.folderCoverCache.keys().next().value);
           }
           cached.value.then(cover => {
-            if (!target.isConnected || target.dataset.coverVersion !== coverVersion || readPersonalData().hideCovers) return;
+            if (!target.isConnected || target.dataset.coverVersion !== coverVersion || app.readPersonalData().hideCovers) return;
             if (!cover) { showFolderCoverStatus(target, false); return; }
-            const img = document.createElement("img");
+            const img = doc.createElement("img");
             img.className = "thumb-img";
             img.alt = "";
             img.decoding = "async";
             img.referrerPolicy = "no-referrer";
             img.onload = () => {
-              if (!target.isConnected || target.dataset.coverVersion !== coverVersion || readPersonalData().hideCovers) return;
+              if (!target.isConnected || target.dataset.coverVersion !== coverVersion || app.readPersonalData().hideCovers) return;
               target.appendChild(img);
               if (cover.video) {
-                const badge = document.createElement("span");
+                const badge = doc.createElement("span");
                 badge.className = "folder-video-badge";
                 badge.textContent = "▶";
                 badge.title = "ปกจากวิดีโอ";
                 target.appendChild(badge);
               }
             };
-            img.onerror = () => { folderCoverCache.delete(key); if (target.dataset.coverVersion === coverVersion && !readPersonalData().hideCovers) showFolderCoverStatus(target, true); };
+            img.onerror = () => { app.folderCoverCache.delete(key); if (target.dataset.coverVersion === coverVersion && !app.readPersonalData().hideCovers) showFolderCoverStatus(target, true); };
             img.src = cover.url;
-          }).catch(() => { folderCoverCache.delete(key); if (target.dataset.coverVersion === coverVersion && !readPersonalData().hideCovers) showFolderCoverStatus(target, true); }).finally(() => {
-            folderCoverActive--;
+          }).catch(() => { app.folderCoverCache.delete(key); if (target.dataset.coverVersion === coverVersion && !app.readPersonalData().hideCovers) showFolderCoverStatus(target, true); }).finally(() => {
+            app.folderCoverActive--;
             drainFolderCovers();
           });
         }
       }
 
       async function listFolder(folderId, folderName, options) {
+        const doc = app.document || document;
+        const win = app.window || (typeof window !== "undefined" ? window : null);
+        const fetchFn = app.fetch || fetch;
+        const AbortCtrl = app.AbortController || AbortController;
+        const EvCtor = app.Event || Event;
+        const raf = app.requestAnimationFrame || requestAnimationFrame;
+        const setTimer = app.setTimeout || setTimeout;
+        const clearTimer = app.clearTimeout || clearTimeout;
         saveFolderPosition();
-        displayedFolderId = null;
-        if (typeof visibleFiles !== "undefined") visibleFiles = null;
+        app.displayedFolderId = null;
+        if ('visibleFiles' in app) app.visibleFiles = null;
         if (typeof activeLoadMoreObserver !== "undefined" && activeLoadMoreObserver) {
           try { activeLoadMoreObserver.disconnect(); } catch (_) {}
           activeLoadMoreObserver = null;
         }
-        const request = ++folderRequest;
-        if (folderAbort) folderAbort.abort();
-        const controller = folderAbort = new AbortController();
+        const request = ++app.folderRequest;
+        if (app.folderAbort) app.folderAbort.abort();
+        const controller = app.folderAbort = new AbortCtrl();
         renderBreadcrumb();
         if (typeof updateDriveShortcutActive === "function") updateDriveShortcutActive(folderId);
 
@@ -939,7 +894,7 @@
 
         if (isSearch && !folderId.slice("__SEARCH__:".length).trim()) {
           if (typeof renderFiles === "function") renderFiles([]);
-          displayedFolderId = folderId;
+          app.displayedFolderId = folderId;
           return;
         }
 
@@ -947,8 +902,8 @@
         if (auth.mode === "none" || (isVirtual && auth.mode !== "bearer")) {
           if (isVirtual && typeof renderNeedOAuthForDrive === "function") {
             renderNeedOAuthForDrive(folderName || folderId, folderId);
-          } else if (typeof renderNeedAuth === "function") {
-            renderNeedAuth();
+          } else if (typeof app.renderNeedAuth === "function") {
+            app.renderNeedAuth();
           }
           return;
         }
@@ -959,17 +914,17 @@
           const cachedEntry = folderRamCache.get(cacheKey);
           if (cachedEntry && cachedEntry.expiresAt > Date.now()) {
             renderFiles(cachedEntry.files, { fromCache: true });
-            displayedFolderId = folderId;
-            const saved = folderPositions.get(folderId);
-            const search = document.getElementById("fileSearch");
+            app.displayedFolderId = folderId;
+            const saved = app.folderPositions.get(folderId);
+            const search = doc.getElementById("fileSearch");
             if (saved && search && saved.query && search.value !== saved.query) {
               search.value = saved.query;
-              search.dispatchEvent(new Event("input"));
+              search.dispatchEvent(new EvCtor("input"));
             }
-            requestAnimationFrame(() => {
-              if (request !== folderRequest) return;
-              if (saved) window.scrollTo({ top: saved.y, behavior: "instant" });
-              else document.getElementById("browserCard").scrollIntoView({ block: "start", behavior: "instant" });
+            raf(() => {
+              if (request !== app.folderRequest) return;
+              if (saved && win) win.scrollTo({ top: saved.y, behavior: "instant" });
+              else doc.getElementById("browserCard").scrollIntoView({ block: "start", behavior: "instant" });
             });
             return;
           }
@@ -979,8 +934,8 @@
         renderLoading(folderName);
         let timeout = null;
         const resetPageTimeout = () => {
-          if (timeout) clearTimeout(timeout);
-          timeout = setTimeout(() => controller.abort(), 30000);
+          if (timeout) clearTimer(timeout);
+          timeout = setTimer(() => controller.abort(), 30000);
         };
         resetPageTimeout();
 
@@ -1027,9 +982,9 @@
               (isSharedDrive ? ("&corpora=drive&driveId=" + encodeURIComponent(folderId.slice("__SHARED_DRIVE__:".length).trim())) : "") +
               "&fields=files(id,name,mimeType,thumbnailLink,iconLink,modifiedTime,viewedByMeTime,size,videoMediaMetadata(width,height)),nextPageToken";
             if (pageToken) url += "&pageToken=" + encodeURIComponent(pageToken);
-            if (auth.mode === "key") url += "&key=" + apiKey;
+            if (auth.mode === "key") url += "&key=" + app.apiKey;
 
-            const res = await fetch(url, { headers: auth.headers || {}, signal: controller.signal });
+            const res = await fetchFn(url, { headers: auth.headers || {}, signal: controller.signal });
             if (!res.ok) {
               const err = await res.json().catch(() => ({}));
               const failure = new Error(err.error?.message || ("HTTP " + res.status));
@@ -1038,9 +993,9 @@
               throw failure;
             }
             const data = await res.json();
-            if (request !== folderRequest) return;
+            if (request !== app.folderRequest) return;
             collected = collected.concat(data.files || []);
-            const progEl = document.getElementById("loadingProgressCount");
+            const progEl = doc.getElementById("loadingProgressCount");
             if (progEl && collected.length) {
               progEl.textContent = "พบแล้ว " + collected.length.toLocaleString("th-TH") + " รายการ กำลังโหลดต่อ…";
             }
@@ -1048,7 +1003,7 @@
             if (!pageToken || collected.length >= maxItems) break;
           }
 
-          if (request === folderRequest) {
+          if (request === app.folderRequest) {
             if (cacheKey && typeof folderRamCache !== "undefined") {
               if (folderRamCache.size >= (typeof FOLDER_RAM_CACHE_MAX === "number" ? FOLDER_RAM_CACHE_MAX : 50)) {
                 const oldestKey = folderRamCache.keys().next().value;
@@ -1060,24 +1015,24 @@
               });
             }
             renderFiles(collected);
-            displayedFolderId = folderId;
-            const saved = folderPositions.get(folderId);
-            const search = document.getElementById("fileSearch");
+            app.displayedFolderId = folderId;
+            const saved = app.folderPositions.get(folderId);
+            const search = doc.getElementById("fileSearch");
             if (saved && search && saved.query && search.value !== saved.query) {
               search.value = saved.query;
-              search.dispatchEvent(new Event("input"));
+              search.dispatchEvent(new EvCtor("input"));
             }
-            requestAnimationFrame(() => {
-              if (request !== folderRequest) return;
-              if (saved) window.scrollTo({ top: saved.y, behavior: "instant" });
-              else document.getElementById("browserCard").scrollIntoView({ block: "start", behavior: "instant" });
+            raf(() => {
+              if (request !== app.folderRequest) return;
+              if (saved && win) win.scrollTo({ top: saved.y, behavior: "instant" });
+              else doc.getElementById("browserCard").scrollIntoView({ block: "start", behavior: "instant" });
             });
           }
         } catch (e) {
-          if (request !== folderRequest) return;
+          if (request !== app.folderRequest) return;
           renderApiError(e, folderId);
         } finally {
-          if (timeout) clearTimeout(timeout);
+          if (timeout) clearTimer(timeout);
         }
       }
 
@@ -1086,14 +1041,14 @@
         for (let i = 0; i < 8; i++) {
           cards += '<div class="sk-card"><div class="sk-thumb"></div><div class="sk-line"></div><div class="sk-line short"></div></div>';
         }
-        const current = navStack[navStack.length - 1];
+        const current = app.navStack[app.navStack.length - 1];
         const name = targetName || (current ? current.name : "โฟลเดอร์");
-        filesWrap.innerHTML =
+        app.filesWrap.innerHTML =
           '<div class="folder-loading-box" role="status">' +
             '<div class="folder-loading-header">' +
               '<span class="folder-spinner" aria-hidden="true"></span>' +
               '<div>' +
-                '<span>กำลังเปิดโฟลเดอร์: <strong style="color:var(--text-strong);">' + escapeHtml(name) + '</strong>…</span>' +
+                '<span>กำลังเปิดโฟลเดอร์: <strong style="color:var(--text-strong);">' + app.escapeHtml(name) + '</strong>…</span>' +
                 '<span id="loadingProgressCount" style="display:block;font-size:.78rem;color:var(--muted);margin-top:2px;"></span>' +
               '</div>' +
             '</div>' +
@@ -1114,11 +1069,14 @@
       }
 
       function renderApiError(errorObj, folderId) {
+        const doc = app.document || document;
+        const nav = app.navigator || (typeof navigator !== "undefined" ? navigator : null);
+        const coll = app.XBEP_COLLECTION || (typeof XBEP_COLLECTION !== "undefined" ? XBEP_COLLECTION : null);
         const code = errorObj ? errorObj.status : null;
         const reason = errorObj ? (errorObj.reason || "") : "";
         const isAbort = errorObj && (errorObj.name === "AbortError" || (errorObj.message && errorObj.message.includes("aborted")));
-        const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
-        const signedIn = !!accessToken;
+        const isOffline = nav && !nav.onLine;
+        const signedIn = !!app.accessToken;
 
         let errCategory = classifyApiError(code, reason, signedIn);
         let badgeText = "📡 เครือข่าย / สัญญาณขัดข้อง";
@@ -1127,7 +1085,7 @@
           ? "โหลดนานเกิน 30 วินาที หรือถูกยกเลิกเนื่องจากสัญญาณช้า กรุณากดลองใหม่อีกครั้ง"
           : isOffline
             ? "อุปกรณ์ของคุณออฟไลน์อยู่ กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ต"
-            : (errorObj && errorObj.message) ? escapeHtml(errorObj.message) : "ไม่สามารถติดต่อ Google Drive API ได้ กรุณาลองใหม่อีกครั้ง";
+            : (errorObj && errorObj.message) ? app.escapeHtml(errorObj.message) : "ไม่สามารถติดต่อ Google Drive API ได้ กรุณากดลองใหม่อีกครั้ง";
 
         if (errCategory === "signedout") {
           badgeText = "🔑 ยังไม่ได้ลงชื่อเข้าใช้";
@@ -1155,13 +1113,13 @@
           descText = "โฟลเดอร์นี้อาจถูกลบ ย้าย หรือลิงก์หมดอายุไปแล้ว คุณสามารถลองตรวจสอบลิงก์สำรอง หรือกลับไปยังหน้าคลัง";
         }
 
-        const current = navStack[navStack.length - 1];
+        const current = app.navStack[app.navStack.length - 1];
         const activeId = folderId || (current ? current.id : null);
 
         // ตรวจสอบว่าคอลเลกชันปัจจุบันมีลิงก์สำรอง (MEGA / OD / MF) หรือไม่
         let altLinksHtml = "";
-        if (activeId && typeof XBEP_COLLECTION !== "undefined") {
-          const item = XBEP_COLLECTION.find(x => x.id === activeId);
+        if (activeId && coll) {
+          const item = coll.find(x => x.id === activeId);
           if (item) {
             const alts = [];
             if (item.mega_url && !item.mega_dead) alts.push('<a class="btn-ghost btn-mega" href="' + item.mega_url + '" target="_blank" rel="noopener" style="padding:6px 12px;font-size:0.82rem;text-decoration:none;">เปิด MEGA ↗</a>');
@@ -1177,11 +1135,11 @@
           ? (typeof driveFolderWebUrl === "function" ? driveFolderWebUrl(activeId) : ("https://drive.google.com/drive/folders/" + encodeURIComponent(activeId)))
           : "";
         const driveDirectLink = driveDirectUrl
-          ? '<a class="btn-ghost" href="' + escapeAttr(driveDirectUrl) + '" target="_blank" rel="noopener" style="min-height:40px;padding:8px 14px;display:inline-flex;align-items:center;gap:5px;text-decoration:none;"><span>เปิดใน Drive ↗</span></a>'
+          ? '<a class="btn-ghost" href="' + app.escapeAttr(driveDirectUrl) + '" target="_blank" rel="noopener" style="min-height:40px;padding:8px 14px;display:inline-flex;align-items:center;gap:5px;text-decoration:none;"><span>เปิดใน Drive ↗</span></a>'
           : '';
 
         const retryCurrentFolder = function () {
-          const cur = navStack[navStack.length - 1];
+          const cur = app.navStack[app.navStack.length - 1];
           if (cur) openFolderAndReveal(cur.id, cur.name);
         };
         const needAuthBtn = errCategory === "signedout" || errCategory === "session";
@@ -1195,7 +1153,7 @@
           ? '<button type="button" class="btn-ghost" id="errSwitchAccount" style="min-height:40px;padding:8px 14px;display:inline-flex;align-items:center;gap:6px;">' + switchBtnSvg + '<span>สลับบัญชี Google</span></button>'
           : '';
 
-        filesWrap.innerHTML =
+        app.filesWrap.innerHTML =
           '<div class="state-box error-state ' + errCategory + '" style="max-width:540px;margin:24px auto;text-align:center;">' +
             '<div class="err-badge" style="display:inline-block;padding:3px 10px;font-size:0.75rem;border-radius:20px;margin-bottom:12px;font-weight:600;">' + badgeText + '</div>' +
             '<h3 style="margin-bottom:8px;font-size:1.1rem;color:var(--text-strong);">' + titleText + '</h3>' +
@@ -1209,25 +1167,25 @@
             altLinksHtml +
           '</div>';
 
-        const retryBtn = document.getElementById("retryFolder");
+        const retryBtn = doc.getElementById("retryFolder");
         if (retryBtn) {
           retryBtn.addEventListener("click", retryCurrentFolder);
         }
-        const signInBtn = document.getElementById("errSignIn");
+        const signInBtn = doc.getElementById("errSignIn");
         if (signInBtn) {
           signInBtn.addEventListener("click", function () {
             signInBtn.disabled = true;
             ensureToken(code === 401).then(function (t) { if (t) retryCurrentFolder(); else signInBtn.disabled = false; });
           });
         }
-        const switchAccountBtn = document.getElementById("errSwitchAccount");
+        const switchAccountBtn = doc.getElementById("errSwitchAccount");
         if (switchAccountBtn) {
           switchAccountBtn.addEventListener("click", function () {
             switchAccountBtn.disabled = true;
             switchGoogleAccount().then(function (t) { if (t) retryCurrentFolder(); else switchAccountBtn.disabled = false; });
           });
         }
-        const homeBtn = document.getElementById("errBackHome");
+        const homeBtn = doc.getElementById("errBackHome");
         if (homeBtn) {
           homeBtn.addEventListener("click", goHome);
         }
@@ -1235,12 +1193,12 @@
 
       function folderRecovery() {
         // ปุ่มกู้คืนสำหรับ state-box "ไม่พบไฟล์ที่เข้าถึงได้" (โฟลเดอร์ว่าง/ไฟล์ข้างในไม่มีสิทธิ์)
-        const cur = navStack[navStack.length - 1];
+        const cur = app.navStack[app.navStack.length - 1];
         const driveDirectUrl = cur && cur.id
           ? (typeof driveFolderWebUrl === "function" ? driveFolderWebUrl(cur.id) : ("https://drive.google.com/drive/folders/" + encodeURIComponent(cur.id)))
           : "";
         const driveDirectLink = driveDirectUrl
-          ? '<a class="btn-ghost" href="' + escapeAttr(driveDirectUrl) + '" target="_blank" rel="noopener" style="min-height:36px;padding:7px 12px;display:inline-flex;align-items:center;gap:5px;text-decoration:none;"><span>เปิดใน Drive ↗</span></a>'
+          ? '<a class="btn-ghost" href="' + app.escapeAttr(driveDirectUrl) + '" target="_blank" rel="noopener" style="min-height:36px;padding:7px 12px;display:inline-flex;align-items:center;gap:5px;text-decoration:none;"><span>เปิดใน Drive ↗</span></a>'
           : '';
         return '<div style="display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:14px;">' +
                  '<button type="button" class="btn-primary" id="emptyBackHome" style="min-height:36px;padding:7px 14px;">กลับคลัง</button>' +
@@ -1249,192 +1207,141 @@
       }
 
       function renderFiles(files, renderOpts) {
-              if (activeLoadMoreObserver) {
-                try { activeLoadMoreObserver.disconnect(); } catch (_) {}
-                activeLoadMoreObserver = null;
-              }
-
-              renderBreadcrumb();
-
-              allFiles = files; // เก็บไว้สำหรับค้นหา/สลับ media
-
-              mediaThumbs = {};
-
-              const persistThumbs = files.length <= 120;
-              files.forEach(function (f) {
-                if (f.thumbnailLink) {
-                  const hiResThumb = upgradeDriveThumbUrl(f.thumbnailLink, 1200);
-                  mediaThumbs[f.id] = hiResThumb;
-                  if (persistThumbs) {
-                    try { localStorage.setItem("gdv_thumb_" + f.id, hiResThumb); } catch (_) {}
-                  }
-                }
-              });
-
-              if (!files.length) {
-                if (typeof visibleFiles !== "undefined") visibleFiles = [];
-                const curEmpty = navStack[navStack.length - 1];
-                const isSearchEmpty = curEmpty && typeof curEmpty.id === "string" && curEmpty.id.indexOf("__SEARCH__:") === 0;
-                const emptyTitle = isSearchEmpty ? "ไม่พบไฟล์ที่ตรงกับคำค้นหา" : "ไม่พบไฟล์ที่เข้าถึงได้";
-                const emptyDesc = isSearchEmpty
-                  ? "ลองเปลี่ยนคำค้นหา หรือตรวจสอบว่ามีไฟล์ชื่อดังกล่าวใน Google Drive ของคุณ"
-                  : "โฟลเดอร์อาจว่าง หรือบัญชีปัจจุบันไม่มีสิทธิ์ดูไฟล์ภายใน ลองเปิดใน Google Drive หรือลงชื่อเข้าใช้บัญชีที่มีสิทธิ์";
-
-                filesWrap.innerHTML =
-
-                  '<div class="state-box">' +
-
-                    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>' +
-
-                    '<h3>' + emptyTitle + '</h3><p>' + emptyDesc + '</p>' + folderRecovery() +
-
-                  '</div>';
-
-                const emptyBackBtn = document.getElementById("emptyBackHome");
-                if (emptyBackBtn) emptyBackBtn.addEventListener("click", goHome);
-
-                return;
-
-              }
-
-              const folderCount = files.filter(f => f.mimeType === "application/vnd.google-apps.folder").length;
-
-              const fileCount = files.length - folderCount;
-
-              const totalBytes = files.reduce(function (sum, f) {
-                if (!f || f.mimeType === "application/vnd.google-apps.folder") return sum;
-                const n = Number(f.size);
-                return sum + (Number.isFinite(n) && n > 0 ? n : 0);
-              }, 0);
-              const sizePart = totalBytes > 0 && typeof formatSize === "function" ? (" · " + formatSize(totalBytes)) : "";
-              const cachePart = (renderOpts && renderOpts.fromCache) ? " · ⚡ แคช" : "";
-
-              currentFolderId = navStack.length ? navStack[navStack.length - 1].id : null;
-              const isVirtualCurrent = isVirtualFolderId(currentFolderId);
-              const isRecentRoot = currentFolderId === "__RECENT__";
-
-              // ===== ชิปกรองชนิดไฟล์ (แสดงเฉพาะประเภทที่มีจริง) =====
-
-              const FILTERS = [
-
-                { key: "all", label: "ทั้งหมด" },
-
-                { key: "folder", label: "โฟลเดอร์" },
-
-                { key: "image", label: "รูป" },
-
-                { key: "video", label: "วิดีโอ" },
-
-                { key: "audio", label: "เสียง" },
-
-                { key: "doc", label: "เอกสาร" }
-
-              ];
-
-              const typeCounts = { all: files.length };
-
-              files.forEach(function (f) {
-
-                const t = fileTypeOf(f);
-
-                typeCounts[t] = (typeCounts[t] || 0) + 1;
-
-              });
-
-              let chipsHtml = "";
-
-              FILTERS.forEach(function (flt) {
-
-                const n = typeCounts[flt.key] || 0;
-
-                if (flt.key !== "all" && !n) return;
-
-                chipsHtml += '<button type="button" class="filter-chip' + (flt.key === "all" ? " active" : "") + '" data-filter="' + flt.key + '">' + flt.label + ' <span>' + n + '</span></button>';
-
-              });
-
-              let html = '<div class="files-header">' +
-
-                '<div>' +
-
-                  '<h2 style="margin: 0; padding-bottom: 2px;">' + escapeHtml(navStack[navStack.length - 1].name) + '</h2>' +
-
-                  '<span class="files-count" id="filesCount">' + folderCount + ' โฟลเดอร์ · ' + fileCount + ' ไฟล์' + sizePart + cachePart + '</span>' +
-
-                '</div>' +
-
-                '<div class="search-wrap">' +
-
-                  '<input type="text" id="fileSearch" placeholder="ค้นหาในโฟลเดอร์นี้…" aria-label="ค้นหาเฉพาะโฟลเดอร์นี้ ไม่รวมโฟลเดอร์ย่อย" autocomplete="off" />' +
-                  '<small class="search-scope">เฉพาะโฟลเดอร์นี้ ไม่รวมโฟลเดอร์ย่อย</small>' +
-
-                  '<button type="button" class="search-clear" id="searchClear" title="ล้างค้นหา" style="display:none;">&times;</button>' +
-
-                '</div>' +
-
-                '<div class="view-toggle" id="viewToggle">' +
-
-                            '<button type="button" id="sortBtn" class="" title="จัดเรียง: ชื่อไฟล์">' +
-
-                              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="14" y2="12"/><line x1="4" y1="18" x2="10" y2="18"/></svg>' +
-
-                              '<span id="sortLabel">ชื่อ</span>' +
-
-                            '</button>' +
-
-                            '<button type="button" id="viewGrid" class="active" title="ตาราง">' +
-
-                    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>' +
-
-                  '</button>' +
-
-                  '<button type="button" id="viewList" title="รายการ">' +
-
-                    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>' +
-
-                  '</button>' +
-
-                            '<button type="button" id="densityBtn" class="" title="ขนาดการ์ด: ปกติ">' +
-
-                              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="9.5" y="4" width="5" height="16" rx="1"/><rect x="16" y="4" width="5" height="16" rx="1"/></svg>' +
-
-                              '<span id="densityLabel">ปกติ</span>' +
-
-                            '</button>' +
-
-                            '<button type="button" id="refreshFolderBtn" class="" title="รีเฟรชโฟลเดอร์นี้ (โหลดใหม่จาก Drive)" aria-label="รีเฟรชโฟลเดอร์นี้">' +
-
-                              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>' +
-
-                            '</button>' +
-
-                '</div>' +
-
-                (isVirtualCurrent ? '' : (
-                  '<button type="button" class="btn-primary btn-sm" id="folderZipInfo" title="ดูขนาดไฟล์ก่อนเปิด Google Drive เพื่อดาวน์โหลด ZIP" style="display: flex; align-items: center; gap: 4px;">' +
-                    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>' +
-                    'ดาวน์โหลด ZIP' +
-                  '</button>'
-                )) +
-
-              '</div>' +
-
-              (Object.keys(typeCounts).length > 2 ? '<div class="filter-chips" id="filterChips">' + chipsHtml + '</div>' : '') +
-
-              '<div class="files-grid" id="filesGrid"></div>' +
-              '<div class="load-more-wrap" id="loadMoreWrap" style="display:none"><button type="button" class="btn-ghost btn-sm load-more-btn" id="loadMoreBtn">โหลดเพิ่ม</button><div class="load-more-hint" id="loadMoreHint"></div></div>';
-
-        filesWrap.innerHTML = html;
-        if (mbSearch) mbSearch.disabled = false; // มีไฟล์แล้ว → ปุ่มค้นหาแถบล่างใช้ได้
+        const doc = app.document || document;
+        const win = app.window || (typeof window !== "undefined" ? window : null);
+        const ls = app.localStorage || (typeof localStorage !== "undefined" ? localStorage : null);
+        const IO = app.IntersectionObserver || (typeof IntersectionObserver !== "undefined" ? IntersectionObserver : null);
+        if (activeLoadMoreObserver) {
+          try { activeLoadMoreObserver.disconnect(); } catch (_) {}
+          activeLoadMoreObserver = null;
+        }
+
+        renderBreadcrumb();
+
+        app.allFiles = files; // เก็บไว้สำหรับค้นหา/สลับ media
+
+        app.mediaThumbs = {};
+
+        const persistThumbs = files.length <= 120;
+        files.forEach(function (f) {
+          if (f.thumbnailLink) {
+            const hiResThumb = upgradeDriveThumbUrl(f.thumbnailLink, 1200);
+            app.mediaThumbs[f.id] = hiResThumb;
+            if (persistThumbs && ls) {
+              try { ls.setItem("gdv_thumb_" + f.id, hiResThumb); } catch (_) {}
+            }
+          }
+        });
+
+        if (!files.length) {
+          if ('visibleFiles' in app) app.visibleFiles = [];
+          const curEmpty = app.navStack[app.navStack.length - 1];
+          const isSearchEmpty = curEmpty && typeof curEmpty.id === "string" && curEmpty.id.indexOf("__SEARCH__:") === 0;
+          const emptyTitle = isSearchEmpty ? "ไม่พบไฟล์ที่ตรงกับคำค้นหา" : "ไม่พบไฟล์ที่เข้าถึงได้";
+          const emptyDesc = isSearchEmpty
+            ? "ลองเปลี่ยนคำค้นหา หรือตรวจสอบว่ามีไฟล์ชื่อดังกล่าวใน Google Drive ของคุณ"
+            : "โฟลเดอร์อาจว่าง หรือบัญชีปัจจุบันไม่มีสิทธิ์ดูไฟล์ภายใน ลองเปิดใน Google Drive หรือลงชื่อเข้าใช้บัญชีที่มีสิทธิ์";
+
+          app.filesWrap.innerHTML =
+            '<div class="state-box">' +
+              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>' +
+              '<h3>' + emptyTitle + '</h3><p>' + emptyDesc + '</p>' + folderRecovery() +
+            '</div>';
+
+          const emptyBackBtn = doc.getElementById("emptyBackHome");
+          if (emptyBackBtn) emptyBackBtn.addEventListener("click", goHome);
+
+          return;
+        }
+
+        const folderCount = files.filter(f => f.mimeType === "application/vnd.google-apps.folder").length;
+        const fileCount = files.length - folderCount;
+        const totalBytes = files.reduce(function (sum, f) {
+          if (!f || f.mimeType === "application/vnd.google-apps.folder") return sum;
+          const n = Number(f.size);
+          return sum + (Number.isFinite(n) && n > 0 ? n : 0);
+        }, 0);
+        const sizePart = totalBytes > 0 && typeof app.formatSize === "function" ? (" · " + app.formatSize(totalBytes)) : "";
+        const cachePart = (renderOpts && renderOpts.fromCache) ? " · ⚡ แคช" : "";
+
+        app.currentFolderId = app.navStack.length ? app.navStack[app.navStack.length - 1].id : null;
+        const isVirtualCurrent = isVirtualFolderId(app.currentFolderId);
+        const isRecentRoot = app.currentFolderId === "__RECENT__";
+
+        // ===== ชิปกรองชนิดไฟล์ (แสดงเฉพาะประเภทที่มีจริง) =====
+        const FILTERS = [
+          { key: "all", label: "ทั้งหมด" },
+          { key: "folder", label: "โฟลเดอร์" },
+          { key: "image", label: "รูป" },
+          { key: "video", label: "วิดีโอ" },
+          { key: "audio", label: "เสียง" },
+          { key: "doc", label: "เอกสาร" }
+        ];
+
+        const typeCounts = { all: files.length };
+        files.forEach(function (f) {
+          const t = app.fileTypeOf(f);
+          typeCounts[t] = (typeCounts[t] || 0) + 1;
+        });
+
+        let chipsHtml = "";
+        FILTERS.forEach(function (flt) {
+          const n = typeCounts[flt.key] || 0;
+          if (flt.key !== "all" && !n) return;
+          chipsHtml += '<button type="button" class="filter-chip' + (flt.key === "all" ? " active" : "") + '" data-filter="' + flt.key + '">' + flt.label + ' <span>' + n + '</span></button>';
+        });
+
+        let html = '<div class="files-header">' +
+          '<div>' +
+            '<h2 style="margin: 0; padding-bottom: 2px;">' + app.escapeHtml(app.navStack[app.navStack.length - 1].name) + '</h2>' +
+            '<span class="files-count" id="filesCount">' + folderCount + ' โฟลเดอร์ · ' + fileCount + ' ไฟล์' + sizePart + cachePart + '</span>' +
+          '</div>' +
+          '<div class="search-wrap">' +
+            '<input type="text" id="fileSearch" placeholder="ค้นหาในโฟลเดอร์นี้…" aria-label="ค้นหาเฉพาะโฟลเดอร์นี้ ไม่รวมโฟลเดอร์ย่อย" autocomplete="off" />' +
+            '<small class="search-scope">เฉพาะโฟลเดอร์นี้ ไม่รวมโฟลเดอร์ย่อย</small>' +
+            '<button type="button" class="search-clear" id="searchClear" title="ล้างค้นหา" style="display:none;">&times;</button>' +
+          '</div>' +
+          '<div class="view-toggle" id="viewToggle">' +
+            '<button type="button" id="sortBtn" class="" title="จัดเรียง: ชื่อไฟล์">' +
+              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="14" y2="12"/><line x1="4" y1="18" x2="10" y2="18"/></svg>' +
+              '<span id="sortLabel">ชื่อ</span>' +
+            '</button>' +
+            '<button type="button" id="viewGrid" class="active" title="ตาราง">' +
+              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>' +
+            '</button>' +
+            '<button type="button" id="viewList" title="รายการ">' +
+              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>' +
+            '</button>' +
+            '<button type="button" id="densityBtn" class="" title="ขนาดการ์ด: ปกติ">' +
+              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="9.5" y="4" width="5" height="16" rx="1"/><rect x="16" y="4" width="5" height="16" rx="1"/></svg>' +
+              '<span id="densityLabel">ปกติ</span>' +
+            '</button>' +
+            '<button type="button" id="refreshFolderBtn" class="" title="รีเฟรชโฟลเดอร์นี้ (โหลดใหม่จาก Drive)" aria-label="รีเฟรชโฟลเดอร์นี้">' +
+              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>' +
+            '</button>' +
+          '</div>' +
+          (isVirtualCurrent ? '' : (
+            '<button type="button" class="btn-primary btn-sm" id="folderZipInfo" title="ดูขนาดไฟล์ก่อนเปิด Google Drive เพื่อดาวน์โหลด ZIP" style="display: flex; align-items: center; gap: 4px;">' +
+              '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>' +
+              'ดาวน์โหลด ZIP' +
+            '</button>'
+          )) +
+        '</div>' +
+        (Object.keys(typeCounts).length > 2 ? '<div class="filter-chips" id="filterChips">' + chipsHtml + '</div>' : '') +
+        '<div class="files-grid" id="filesGrid"></div>' +
+        '<div class="load-more-wrap" id="loadMoreWrap" style="display:none"><button type="button" class="btn-ghost btn-sm load-more-btn" id="loadMoreBtn">โหลดเพิ่ม</button><div class="load-more-hint" id="loadMoreHint"></div></div>';
+
+        app.filesWrap.innerHTML = html;
+        if (app.mbSearch) app.mbSearch.disabled = false; // มีไฟล์แล้ว → ปุ่มค้นหาแถบล่างใช้ได้
 
         const CHUNK_SIZE = 80;
         let workingList = files.slice();
         let renderedCount = 0;
         let loadMoreObserver = null;
-        const gridRoot = document.getElementById("filesGrid");
-        const loadMoreWrap = document.getElementById("loadMoreWrap");
-        const loadMoreBtn = document.getElementById("loadMoreBtn");
-        const loadMoreHint = document.getElementById("loadMoreHint");
+        const gridRoot = doc.getElementById("filesGrid");
+        const loadMoreWrap = doc.getElementById("loadMoreWrap");
+        const loadMoreBtn = doc.getElementById("loadMoreBtn");
+        const loadMoreHint = doc.getElementById("loadMoreHint");
 
         function disconnectLoadMoreObserver() {
           if (loadMoreObserver) {
@@ -1445,13 +1352,13 @@
         }
 
         function ensureLoadMoreObserver() {
-          if (typeof IntersectionObserver === "undefined" || !loadMoreWrap) return;
+          if (!IO || !loadMoreWrap) return;
           if (renderedCount >= workingList.length) {
             disconnectLoadMoreObserver();
             return;
           }
           if (loadMoreObserver) return;
-          loadMoreObserver = new IntersectionObserver(function (entries) {
+          loadMoreObserver = new IO(function (entries) {
             if (entries.some(function (en) { return en.isIntersecting; })) {
               appendNextChunk();
             }
@@ -1465,36 +1372,36 @@
           const isVideo  = f.mimeType && f.mimeType.startsWith("video/");
           const isImage  = f.mimeType && f.mimeType.startsWith("image/");
           const kind = isFolder ? "folder" : isVideo ? "video" : isImage ? "image" : "file";
-          const iconKind = kind === "file" ? fileIconKind(f.name, f.mimeType) : kind;
-          const dataType = fileTypeOf(f);
-          let thumbHtml = genericIconSvg(iconKind);
+          const iconKind = kind === "file" ? app.fileIconKind(f.name, f.mimeType) : kind;
+          const dataType = app.fileTypeOf(f);
+          let thumbHtml = app.genericIconSvg(iconKind);
           if (f.thumbnailLink && !isFolder) {
             const cardThumb = sanitizeThumbUrl(upgradeDriveThumbUrl(f.thumbnailLink, 480));
             if (cardThumb) thumbHtml += '<img class="thumb-img" src="' + cardThumb + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'" />';
           }
-          const ext = fileExt(f.name);
+          const ext = app.fileExt(f.name);
           const badgeText = isFolder ? "Folder" : kind !== "file" ? kind : iconKind === "pdf" ? "PDF" : (ext || "file");
           const subBits = [];
           if (isFolder) subBits.push("โฟลเดอร์");
-          else if (f.size) subBits.push(formatSize(f.size));
-          const dateTxt = formatDateTh(f.modifiedTime);
+          else if (f.size) subBits.push(app.formatSize(f.size));
+          const dateTxt = app.formatDateTh(f.modifiedTime);
           if (dateTxt) subBits.push(dateTxt);
           const subText = subBits.join(" · ");
           const playOverlay = isVideo ? '<div class="play-overlay"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></div>' : "";
           const delay = Math.min((idx % CHUNK_SIZE) * 0.015, 0.24);
           return (
-            '<div class="file-card" data-id="' + escapeAttr(f.id) + '" data-kind="' + kind + '" data-type="' + dataType + '" data-mime="' + escapeAttr(f.mimeType || '') + '" data-name="' + escapeAttr(f.name) + '" data-size="' + (f.size || '') + '" data-date="' + escapeAttr(f.modifiedTime || '') + '" style="animation-delay:' + delay + 's">' +
-              '<div class="file-thumb"' + (isFolder ? ' data-folder-cover="' + escapeAttr(f.id) + '"' : '') + '>' +
-                '<span class="thumb-badge ' + kind + '">' + escapeHtml(badgeText) + '</span>' +
-                (squirtFile(f.name) ? '<span class="squirt-badge" title="น้ำพุ่ง Squirting (จับจากชื่อไฟล์)">💦</span>' : '') +
+            '<div class="file-card" data-id="' + app.escapeAttr(f.id) + '" data-kind="' + kind + '" data-type="' + dataType + '" data-mime="' + app.escapeAttr(f.mimeType || '') + '" data-name="' + app.escapeAttr(f.name) + '" data-size="' + (f.size || '') + '" data-date="' + app.escapeAttr(f.modifiedTime || '') + '" style="animation-delay:' + delay + 's">' +
+              '<div class="file-thumb"' + (isFolder ? ' data-folder-cover="' + app.escapeAttr(f.id) + '"' : '') + '>' +
+                '<span class="thumb-badge ' + kind + '">' + app.escapeHtml(badgeText) + '</span>' +
+                (app.squirtFile(f.name) ? '<span class="squirt-badge" title="น้ำพุ่ง Squirting (จับจากชื่อไฟล์)">💦</span>' : '') +
                 thumbHtml + playOverlay +
               '</div>' +
               '<div class="file-meta">' +
                 '<div class="file-meta-content">' +
-                  '<div class="file-name" title="' + escapeAttr(f.name) + '">' + escapeHtml(f.name) + '</div>' +
-                  '<div class="file-sub">' + escapeHtml(subText) + '</div>' +
+                  '<div class="file-name" title="' + app.escapeAttr(f.name) + '">' + app.escapeHtml(f.name) + '</div>' +
+                  '<div class="file-sub">' + app.escapeHtml(subText) + '</div>' +
                 '</div>' +
-                '<button type="button" class="dl-btn" title="' + (isFolder ? 'เปิดโฟลเดอร์ใน Google Drive' : 'ดาวน์โหลดไฟล์') + '" data-dl-id="' + escapeAttr(f.id) + '" data-dl-kind="' + kind + '">' +
+                '<button type="button" class="dl-btn" title="' + (isFolder ? 'เปิดโฟลเดอร์ใน Google Drive' : 'ดาวน์โหลดไฟล์') + '" data-dl-id="' + app.escapeAttr(f.id) + '" data-dl-kind="' + kind + '">' +
                   (isFolder ?
                     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>' :
                     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>') +
@@ -1518,9 +1425,9 @@
               const id = btn.dataset.dlId;
               const kind = btn.dataset.dlKind;
               if (kind === "folder") {
-                window.open("https://drive.google.com/drive/folders/" + id, "_blank");
+                if (win && win.open) win.open("https://drive.google.com/drive/folders/" + id, "_blank");
               } else {
-                window.open("https://drive.google.com/uc?export=download&id=" + id, "_blank");
+                if (win && win.open) win.open("https://drive.google.com/uc?export=download&id=" + id, "_blank");
               }
             });
           });
@@ -1552,15 +1459,15 @@
           renderedCount += slice.length;
           gridRoot.insertAdjacentHTML("beforeend", chunkHtml);
           bindChunkHandlers(gridRoot);
-          if (typeof attachWatchedButtons === "function") attachWatchedButtons();
-          if (typeof attachPersonalButtons === "function") attachPersonalButtons(true);
+          if (typeof app.attachWatchedButtons === "function") app.attachWatchedButtons();
+          if (typeof app.attachPersonalButtons === "function") app.attachPersonalButtons(true);
           if (typeof observeFolderCovers === "function") observeFolderCovers(gridRoot);
           updateLoadMoreUI();
         }
 
         function resetProgressiveGrid(newList) {
           workingList = newList;
-          if (typeof visibleFiles !== "undefined") visibleFiles = workingList;
+          if ('visibleFiles' in app) app.visibleFiles = workingList;
           renderedCount = 0;
           if (gridRoot) gridRoot.innerHTML = "";
           appendNextChunk();
@@ -1571,54 +1478,34 @@
         }
 
                 // ===== Search + ตัวกรองชนิดไฟล์ (filter ไฟล์ที่โหลดแล้ว) =====
-
-                const searchInput = document.getElementById("fileSearch");
-
-                const searchClear = document.getElementById("searchClear");
-
-                const filesCountEl = document.getElementById("filesCount");
-
+                const searchInput = doc.getElementById("fileSearch");
+                const searchClear = doc.getElementById("searchClear");
+                const filesCountEl = doc.getElementById("filesCount");
                 let activeType = "all";
 
                 function applyFilter() {
-
                   const q = searchInput.value.trim().normalize("NFC").toLowerCase();
-
-                  const cards = filesWrap.querySelectorAll(".file-card");
-
+                  const cards = app.filesWrap.querySelectorAll(".file-card");
                   let shown = 0;
-
                   cards.forEach(function (card) {
-
                     const name = (card.dataset.name || "").normalize("NFC").toLowerCase();
-
                     const matchText = !q || name.indexOf(q) !== -1;
-
                     const matchType = activeType === "all" || card.dataset.type === activeType;
-
                     const match = matchText && matchType;
-
                     card.style.display = match ? "" : "none";
-
                     if (match) shown++;
-
                   });
-
                   if (searchClear) searchClear.style.display = q ? "block" : "none";
-
                   if (filesCountEl) {
-
                     filesCountEl.textContent = shown + " จาก " + cards.length + " รายการ" + (q ? " (ค้นหา: \"" + searchInput.value.trim() + "\")" : "");
-
                   }
-
                 }
 
                 function filterFilesByCriteria(list, q) {
                   return list.filter(function (f) {
                     const name = (f.name || "").normalize("NFC").toLowerCase();
                     const matchText = !q || name.indexOf(q) !== -1;
-                    const matchType = activeType === "all" || fileTypeOf(f) === activeType;
+                    const matchType = activeType === "all" || app.fileTypeOf(f) === activeType;
                     return matchText && matchType;
                   });
                 }
@@ -1628,7 +1515,7 @@
                   const filtered = filterFilesByCriteria(files, q);
                   if (files.length <= CHUNK_SIZE && renderedCount >= files.length) {
                     workingList = filtered;
-                    if (typeof visibleFiles !== "undefined") visibleFiles = workingList;
+                    if ('visibleFiles' in app) app.visibleFiles = workingList;
                     applyFilter();
                     return;
                   }
@@ -1642,7 +1529,7 @@
                   searchInput.addEventListener("input", applyProgressiveFilter);
                   if (searchClear) searchClear.addEventListener("click", function () { searchInput.value = ""; applyProgressiveFilter(); searchInput.focus(); });
                 }
-                const chipsWrap = document.getElementById("filterChips");
+                const chipsWrap = doc.getElementById("filterChips");
                 if (chipsWrap) chipsWrap.querySelectorAll(".filter-chip").forEach(function (chip) {
                   chip.addEventListener("click", function () {
                     activeType = chip.dataset.filter;
@@ -1652,185 +1539,120 @@
                 });
 
                 // ===== View toggle (grid / list) =====
+                const gridBtn = doc.getElementById("viewGrid");
+                const listBtn = doc.getElementById("viewList");
+                const gridEl = doc.getElementById("filesGrid");
 
-                                const gridBtn = document.getElementById("viewGrid");
+                function setView(mode) {
+                  if (!gridEl) return;
+                  const isList = mode === "list";
+                  gridEl.classList.toggle("list-view", isList);
+                  if (gridBtn) gridBtn.classList.toggle("active", !isList);
+                  if (listBtn) listBtn.classList.toggle("active", isList);
+                  app.lsSet("gdv_view", mode);
+                }
+                if (gridBtn) gridBtn.addEventListener("click", function () { setView("grid"); });
+                if (listBtn) listBtn.addEventListener("click", function () { setView("list"); });
+                setView(app.lsGet("gdv_view") === "list" ? "list" : "grid");
 
-                                const listBtn = document.getElementById("viewList");
+                // ===== Sort (ชื่อ/ขนาด/วันที่/ชนิด) =====
+                let sortKey = app.lsGet("gdv_sort") || "name";
+                const sortBtn = doc.getElementById("sortBtn");
+                const sortLabel = doc.getElementById("sortLabel");
+                const SORT_OPTIONS = [
+                  { key: "name", label: "ชื่อ" },
+                  { key: "size", label: "ขนาด" },
+                  { key: "date", label: "วันที่" },
+                  { key: "kind", label: "ชนิด" }
+                ];
 
-                                const gridEl = document.getElementById("filesGrid");
+                function naturalCompare(a, b) {
+                  // เรียงตัวเลขในชื่อแบบธรรมชาติ: "ไฟล์ 2" มาก่อน "ไฟล์ 10" (ไม่ใช่ 1, 10, 2)
+                  return String(a).localeCompare(String(b), "th", { numeric: true });
+                }
 
-                                function setView(mode) {
+                function cmpSort(a, b) {
+                  // โฟลเดอร์มาก่อนเสมอ
+                  const af = a.mimeType === "application/vnd.google-apps.folder" ? 0 : 1;
+                  const bf = b.mimeType === "application/vnd.google-apps.folder" ? 0 : 1;
+                  if (af !== bf) return af - bf;
+                  let va, vb;
+                  if (sortKey === "size") { va = Number(a.size) || 0; vb = Number(b.size) || 0; return vb - va; }
+                  if (sortKey === "date") { va = String(a.modifiedTime || ""); vb = String(b.modifiedTime || ""); return va < vb ? 1 : va > vb ? -1 : 0; }
+                  if (sortKey === "kind") { va = a.mimeType || ""; vb = b.mimeType || ""; return va < vb ? -1 : va > vb ? 1 : 0; }
+                  // name: เรียงไทย/อังกฤษ case-insensitive + ตัวเลขแบบธรรมชาติ (1, 2, 10 ไม่ใช่ 1, 10, 2)
+                  va = String(a.name || "").toLowerCase(); vb = String(b.name || "").toLowerCase();
+                  return naturalCompare(va, vb);
+                }
 
-                                  if (!gridEl) return;
+                function applySort() {
+                  const grid = (app.document || document).getElementById("filesGrid");
+                  if (!grid) return;
+                  const cards = Array.prototype.slice.call(grid.querySelectorAll(".file-card"));
+                  cards.sort(function (ca, cb) {
+                    const a = { id: ca.dataset.id, name: ca.dataset.name, mimeType: ca.dataset.mime || (ca.dataset.kind === "folder" ? "application/vnd.google-apps.folder" : ca.dataset.type || ca.dataset.kind || ""), size: ca.dataset.size, modifiedTime: ca.dataset.date };
+                    const b = { id: cb.dataset.id, name: cb.dataset.name, mimeType: cb.dataset.mime || (cb.dataset.kind === "folder" ? "application/vnd.google-apps.folder" : cb.dataset.type || cb.dataset.kind || ""), size: cb.dataset.size, modifiedTime: cb.dataset.date };
+                    return cmpSort(a, b);
+                  });
+                  cards.forEach(function (card) { grid.appendChild(card); });
+                  if (sortLabel) sortLabel.textContent = (SORT_OPTIONS.find(function (o) { return o.key === sortKey; }) || {}).label || "ชื่อ";
+                }
 
-                                  const isList = mode === "list";
+                function applyProgressiveSort() {
+                  files.sort(cmpSort);
+                  if (typeof workingList !== "undefined") {
+                    workingList.sort(cmpSort);
+                    if ('visibleFiles' in app) app.visibleFiles = workingList;
+                    if (workingList.length > renderedCount || files.length > CHUNK_SIZE) {
+                      resetProgressiveGrid(workingList);
+                      const lbl = (SORT_OPTIONS.find(function (o) { return o.key === sortKey; }) || {}).label || "ชื่อ";
+                      if (sortLabel) sortLabel.textContent = lbl;
+                      if (sortBtn) sortBtn.title = "จัดเรียง: " + lbl;
+                      return;
+                    }
+                  }
+                  applySort();
+                }
 
-                                  gridEl.classList.toggle("list-view", isList);
-
-                                  if (gridBtn) gridBtn.classList.toggle("active", !isList);
-
-                                  if (listBtn) listBtn.classList.toggle("active", isList);
-
-                                  lsSet("gdv_view", mode);
-
-                                }
-
-                                if (gridBtn) gridBtn.addEventListener("click", function () { setView("grid"); });
-
-                                if (listBtn) listBtn.addEventListener("click", function () { setView("list"); });
-
-                                setView(lsGet("gdv_view") === "list" ? "list" : "grid");
-
-                                // ===== Sort (ชื่อ/ขนาด/วันที่/ชนิด) =====
-
-												let sortKey = lsGet("gdv_sort") || "name";
-
-                                                const sortBtn = document.getElementById("sortBtn");
-
-                                                const sortLabel = document.getElementById("sortLabel");
-
-                                                const SORT_OPTIONS = [
-
-                                                  { key: "name", label: "ชื่อ" },
-
-                                                  { key: "size", label: "ขนาด" },
-
-                                                  { key: "date", label: "วันที่" },
-
-                                                  { key: "kind", label: "ชนิด" }
-
-                                                ];
-
-                                                function naturalCompare(a, b) {
-
-                                                  // เรียงตัวเลขในชื่อแบบธรรมชาติ: "ไฟล์ 2" มาก่อน "ไฟล์ 10" (ไม่ใช่ 1, 10, 2)
-                                                  return String(a).localeCompare(String(b), "th", { numeric: true });
-                                                }
-
-                                                function cmpSort(a, b) {
-
-                                                  // โฟลเดอร์มาก่อนเสมอ
-
-                                                  const af = a.mimeType === "application/vnd.google-apps.folder" ? 0 : 1;
-
-                                                  const bf = b.mimeType === "application/vnd.google-apps.folder" ? 0 : 1;
-
-                                                  if (af !== bf) return af - bf;
-
-                                                  let va, vb;
-
-                                                  if (sortKey === "size") { va = Number(a.size) || 0; vb = Number(b.size) || 0; return vb - va; }
-
-                                                  if (sortKey === "date") { va = String(a.modifiedTime || ""); vb = String(b.modifiedTime || ""); return va < vb ? 1 : va > vb ? -1 : 0; }
-
-                                                  if (sortKey === "kind") { va = a.mimeType || ""; vb = b.mimeType || ""; return va < vb ? -1 : va > vb ? 1 : 0; }
-
-                                                  // name: เรียงไทย/อังกฤษ case-insensitive + ตัวเลขแบบธรรมชาติ (1, 2, 10 ไม่ใช่ 1, 10, 2)
-
-                                                  va = String(a.name || "").toLowerCase(); vb = String(b.name || "").toLowerCase();
-
-                                                  return naturalCompare(va, vb);
-
-                                                }
-
-                                                function applySort() {
-
-                                                  const grid = document.getElementById("filesGrid");
-
-                                                  if (!grid) return;
-
-                                                  const cards = Array.prototype.slice.call(grid.querySelectorAll(".file-card"));
-
-                                                  cards.sort(function (ca, cb) {
-
-                                                    const a = { id: ca.dataset.id, name: ca.dataset.name, mimeType: ca.dataset.mime || (ca.dataset.kind === "folder" ? "application/vnd.google-apps.folder" : ca.dataset.type || ca.dataset.kind || ""), size: ca.dataset.size, modifiedTime: ca.dataset.date };
-
-                                                    const b = { id: cb.dataset.id, name: cb.dataset.name, mimeType: cb.dataset.mime || (cb.dataset.kind === "folder" ? "application/vnd.google-apps.folder" : cb.dataset.type || cb.dataset.kind || ""), size: cb.dataset.size, modifiedTime: cb.dataset.date };
-
-                                                    return cmpSort(a, b);
-
-                                                  });
-
-                                                  cards.forEach(function (card) { grid.appendChild(card); });
-
-                                                  if (sortLabel) sortLabel.textContent = (SORT_OPTIONS.find(function (o) { return o.key === sortKey; }) || {}).label || "ชื่อ";
-
-                                                }
-
-                                                function applyProgressiveSort() {
-                                                  files.sort(cmpSort);
-                                                  if (typeof workingList !== "undefined") {
-                                                    workingList.sort(cmpSort);
-                                                    if (typeof visibleFiles !== "undefined") visibleFiles = workingList;
-                                                    if (workingList.length > renderedCount || files.length > CHUNK_SIZE) {
-                                                      resetProgressiveGrid(workingList);
-                                                      const lbl = (SORT_OPTIONS.find(function (o) { return o.key === sortKey; }) || {}).label || "ชื่อ";
-                                                      if (sortLabel) sortLabel.textContent = lbl;
-                                                      if (sortBtn) sortBtn.title = "จัดเรียง: " + lbl;
-                                                      return;
-                                                    }
-                                                  }
-                                                  applySort();
-                                                }
-                                                function cycleSort() {
-                                                  const idx = SORT_OPTIONS.findIndex(function (o) { return o.key === sortKey; });
-                                                  sortKey = SORT_OPTIONS[(idx + 1) % SORT_OPTIONS.length].key;
-                                                  lsSet("gdv_sort", sortKey);
-                                                  applyProgressiveSort();
-                                                }
-                                                if (sortBtn) sortBtn.addEventListener("click", cycleSort);
+                function cycleSort() {
+                  const idx = SORT_OPTIONS.findIndex(function (o) { return o.key === sortKey; });
+                  sortKey = SORT_OPTIONS[(idx + 1) % SORT_OPTIONS.length].key;
+                  app.lsSet("gdv_sort", sortKey);
+                  applyProgressiveSort();
+                }
+                if (sortBtn) sortBtn.addEventListener("click", cycleSort);
 
                 // ===== Density (ขนาดการ์ด: เล็ก/ปกติ/ใหญ่) =====
-
-                let density = lsGet("gdv_density") || "md";
-
-                const densityBtn = document.getElementById("densityBtn");
-
-                const densityLabel = document.getElementById("densityLabel");
-
+                let density = app.lsGet("gdv_density") || "md";
+                const densityBtn = doc.getElementById("densityBtn");
+                const densityLabel = doc.getElementById("densityLabel");
                 const DENSITY_OPTIONS = [
-
                   { key: "sm", label: "เล็ก" },
-
                   { key: "md", label: "ปกติ" },
-
                   { key: "lg", label: "ใหญ่" }
-
                 ];
 
                 function applyDensity() {
-
                   if (!gridEl) return;
-
                   gridEl.classList.toggle("density-sm", density === "sm");
-
                   gridEl.classList.toggle("density-lg", density === "lg");
-
                   const opt = DENSITY_OPTIONS.find(function (o) { return o.key === density; }) || {};
-
                   if (densityLabel) densityLabel.textContent = opt.label || "ปกติ";
-
                   if (densityBtn) densityBtn.title = "ขนาดการ์ด: " + (opt.label || "ปกติ");
-
                 }
 
                 function cycleDensity() {
-
                   const idx = DENSITY_OPTIONS.findIndex(function (o) { return o.key === density; });
-
                   density = DENSITY_OPTIONS[(idx + 1) % DENSITY_OPTIONS.length].key;
-
-                  lsSet("gdv_density", density);
-
+                  app.lsSet("gdv_density", density);
                   applyDensity();
-
                 }
-
                 if (densityBtn) densityBtn.addEventListener("click", cycleDensity);
-                const refreshFolderBtn = document.getElementById("refreshFolderBtn");
+
+                const refreshFolderBtn = doc.getElementById("refreshFolderBtn");
                 if (refreshFolderBtn) {
                   refreshFolderBtn.addEventListener("click", function () {
-                    const cur = navStack[navStack.length - 1];
+                    const cur = app.navStack[app.navStack.length - 1];
                     if (!cur || !cur.id) return;
                     invalidateFolderCache(cur.id);
                     listFolder(cur.id, cur.name, { forceRefresh: true });
@@ -1850,8 +1672,8 @@
                   if (sortBtn) sortBtn.title = "จัดเรียง: ล่าสุด";
                 }
 
-                const savedPos = (folderPositions && typeof folderPositions.get === "function" && currentFolderId)
-                  ? folderPositions.get(currentFolderId)
+                const savedPos = (app.folderPositions && typeof app.folderPositions.get === "function" && app.currentFolderId)
+                  ? app.folderPositions.get(app.currentFolderId)
                   : null;
                 if (savedPos && savedPos.query && searchInput) {
                   searchInput.value = savedPos.query;
@@ -1864,56 +1686,42 @@
                 } else {
                   workingList = files.slice();
                 }
-                if (typeof visibleFiles !== "undefined") visibleFiles = workingList;
+                if ('visibleFiles' in app) app.visibleFiles = workingList;
 
                 // Single initial progressive render (first 80 items immediately, rest stream on scroll)
                 appendNextChunk();
 
-
-
                 // ---------- Media nav (lightbox) ----------
+                function navigateLightbox(dir) { if (app.pdfInLightbox && (!app.filesWrap || app.mediaList("image").length <= 1)) { app.stepPdfPage(dir, false); return; } app.navigateMedia("image", dir); }
 
-                function navigateLightbox(dir) { if (pdfInLightbox && (!filesWrap || mediaList("image").length <= 1)) { stepPdfPage(dir, false); return; } navigateMedia("image", dir); }
-
-                const lbPrevBtn = document.getElementById("lbPrev");
-                const lbNextBtn = document.getElementById("lbNext");
+                const lbPrevBtn = doc.getElementById("lbPrev");
+                const lbNextBtn = doc.getElementById("lbNext");
 
                 if (lbPrevBtn) { lbPrevBtn.onclick = function () { navigateLightbox(-1); }; }
                 if (lbNextBtn) { lbNextBtn.onclick = function () { navigateLightbox(1); }; }
-              }
+      }
 
       function handleFileClick(id, kind, name, mimeType) {
-
-              if (kind === "folder") {
-
-                navStack.push({ id: id, name: name });
-
-                openFolderAndReveal(id);
-
-                pushHash(id); // update URL ให้ bookmark/back ได้
-
-
-
-              } else if (kind === "image") {
-
-          openLightbox(id);
-
+        const doc = app.document || document;
+        const ls = app.localStorage || (typeof localStorage !== "undefined" ? localStorage : null);
+        if (kind === "folder") {
+          app.navStack.push({ id: id, name: name });
+          openFolderAndReveal(id);
+          pushHash(id); // update URL ให้ bookmark/back ได้
+        } else if (kind === "image") {
+          app.openLightbox(id);
         } else if (kind === "video") {
-          const clickedCard = document.querySelector('.file-card[data-id="' + id + '"]');
+          const clickedCard = doc.querySelector('.file-card[data-id="' + id + '"]');
           const clickedThumb = clickedCard ? clickedCard.querySelector(".thumb-img")?.src : null;
           if (clickedThumb) {
-            try { localStorage.setItem("gdv_thumb_" + id, clickedThumb); } catch (_) {}
-            if (typeof mediaThumbs !== "undefined" && mediaThumbs) mediaThumbs[id] = clickedThumb;
+            if (ls) { try { ls.setItem("gdv_thumb_" + id, clickedThumb); } catch (_) {} }
+            if (app.mediaThumbs) app.mediaThumbs[id] = clickedThumb;
           }
-          openVideo(id, name);
-
+          app.openVideo(id, name);
         } else {
-
-          const fileMeta = allFiles.find(function (file) { return file.id === id; });
-          openDocument(id, name, mimeType || fileMeta && fileMeta.mimeType);
-
+          const fileMeta = app.allFiles.find(function (file) { return file.id === id; });
+          app.openDocument(id, name, mimeType || (fileMeta && fileMeta.mimeType));
         }
-
       }
 
       const VIRTUAL_ROOT_LABELS = {
@@ -1965,8 +1773,9 @@
 
       function clearSharedDrivesUI() {
         sharedDrivesCache = null;
-        if (typeof document === "undefined") return;
-        const wrap = document.getElementById("driveShortcuts");
+        const doc = app.document || (typeof document !== "undefined" ? document : null);
+        if (!doc) return;
+        const wrap = doc.getElementById("driveShortcuts");
         if (!wrap || typeof wrap.querySelectorAll !== "function") return;
         wrap.querySelectorAll('.drive-shortcut-btn[data-shared-drive="1"]').forEach(function (el) {
           if (typeof el.remove === "function") el.remove();
@@ -1974,8 +1783,9 @@
       }
 
       function renderSharedDrivePills(drives) {
-        if (typeof document === "undefined") return;
-        const wrap = document.getElementById("driveShortcuts");
+        const doc = app.document || (typeof document !== "undefined" ? document : null);
+        if (!doc) return;
+        const wrap = doc.getElementById("driveShortcuts");
         if (!wrap || typeof wrap.querySelector !== "function") return;
         const pills = wrap.querySelector(".drive-shortcuts-pills");
         if (!pills) return;
@@ -1985,11 +1795,11 @@
           });
         }
         const list = Array.isArray(drives) ? drives : [];
-        const cur = navStack && navStack.length ? navStack[navStack.length - 1] : null;
+        const cur = app.navStack && app.navStack.length ? app.navStack[app.navStack.length - 1] : null;
         list.forEach(function (d) {
           if (!d || !d.id || !d.name) return;
           const rootId = "__SHARED_DRIVE__:" + d.id;
-          const btn = document.createElement("button");
+          const btn = doc.createElement("button");
           btn.type = "button";
           btn.className = "drive-shortcut-btn" + (cur && cur.id === rootId ? " active" : "");
           btn.dataset.driveRoot = rootId;
@@ -1997,7 +1807,7 @@
           btn.title = "Shared Drive: " + d.name;
           btn.innerHTML =
             '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="7" rx="2"/><rect x="2" y="13" width="20" height="7" rx="2"/><circle cx="6" cy="7.5" r="1"/><circle cx="6" cy="16.5" r="1"/></svg>' +
-            '<span>' + escapeHtml(d.name) + '</span>';
+            '<span>' + app.escapeHtml(d.name) + '</span>';
           btn.addEventListener("click", function () {
             openVirtualDriveRoot(rootId, d.name);
           });
@@ -2006,17 +1816,19 @@
       }
 
       async function loadSharedDrives(forceRefresh) {
+        const fetchFn = app.fetch || (typeof fetch === "function" ? fetch : null);
         const auth = authParams();
-        if (auth.mode !== "bearer" || !accessToken) {
+        if (auth.mode !== "bearer" || !app.accessToken) {
           clearSharedDrivesUI();
           return [];
         }
-        if (!forceRefresh && sharedDrivesCache && sharedDrivesCache.token === accessToken && (Date.now() - sharedDrivesCache.fetchedAt) < SHARED_DRIVES_TTL_MS) {
+        if (!forceRefresh && sharedDrivesCache && sharedDrivesCache.token === app.accessToken && ((app.Date || Date).now() - sharedDrivesCache.fetchedAt) < SHARED_DRIVES_TTL_MS) {
           renderSharedDrivePills(sharedDrivesCache.drives);
           return sharedDrivesCache.drives;
         }
+        if (typeof fetchFn !== "function") return [];
         try {
-          const res = await fetch("https://www.googleapis.com/drive/v3/drives?pageSize=50&fields=drives(id,name)", {
+          const res = await fetchFn("https://www.googleapis.com/drive/v3/drives?pageSize=50&fields=drives(id,name)", {
             headers: auth.headers || {}
           });
           if (!res || !res.ok) return [];
@@ -2024,7 +1836,7 @@
           const drives = Array.isArray(data && data.drives)
             ? data.drives.filter(function (d) { return d && d.id && d.name; })
             : [];
-          sharedDrivesCache = { token: accessToken, drives: drives, fetchedAt: Date.now() };
+          sharedDrivesCache = { token: app.accessToken, drives: drives, fetchedAt: (app.Date || Date).now() };
           renderSharedDrivePills(drives);
           return drives;
         } catch (_) {
@@ -2040,7 +1852,8 @@
       }
 
       function updateDriveShortcutActive(activeId) {
-        const wrap = document.getElementById("driveShortcuts");
+        const doc = app.document || (typeof document !== "undefined" ? document : null);
+        const wrap = doc ? doc.getElementById("driveShortcuts") : null;
         if (!wrap) return;
         wrap.querySelectorAll(".drive-shortcut-btn").forEach(function (btn) {
           btn.classList.toggle("active", !!activeId && btn.dataset.driveRoot === activeId);
@@ -2048,21 +1861,22 @@
       }
 
       function renderNeedOAuthForDrive(label, targetId) {
-        filesWrap.innerHTML =
+        const doc = app.document || document;
+        app.filesWrap.innerHTML =
           '<div class="state-box">' +
             '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>' +
-            '<h3>ต้องลงชื่อเข้าใช้ Google เพื่อเปิด ' + escapeHtml(label || "ไดรฟ์ของคุณ") + '</h3>' +
+            '<h3>ต้องลงชื่อเข้าใช้ Google เพื่อเปิด ' + app.escapeHtml(label || "ไดรฟ์ของคุณ") + '</h3>' +
             '<p>การดูไฟล์ส่วนตัว My Drive, แชร์กับฉัน, ล่าสุด หรือค้นหาทั้งไดรฟ์ ต้องเชื่อมต่อบัญชี Google ของคุณก่อน (ปลอดภัย ไม่ต้องเปิดแชร์โฟลเดอร์เป็นสาธารณะ)</p>' +
             '<button type="button" class="btn-primary btn-sm" id="virtualSignInBtn" style="margin-top:10px;border-radius:999px;padding:7px 18px;">ลงชื่อเข้าใช้ Google</button>' +
           '</div>';
-        const signBtn = document.getElementById("virtualSignInBtn");
+        const signBtn = doc.getElementById("virtualSignInBtn");
         if (signBtn) {
           signBtn.addEventListener("click", function () {
             if (typeof ensureToken === "function") {
               signBtn.disabled = true;
               Promise.resolve(ensureToken(false)).then(function (tok) {
                 if (tok) {
-                  const cur = navStack[navStack.length - 1];
+                  const cur = app.navStack[app.navStack.length - 1];
                   const retryId = targetId || (cur && cur.id);
                   const retryName = label || (cur && cur.name);
                   if (retryId) openFolderAndReveal(retryId, retryName);
@@ -2073,7 +1887,7 @@
                 signBtn.disabled = false;
               });
             } else {
-              const headerSignIn = document.getElementById("authBtn");
+              const headerSignIn = doc.getElementById("authBtn");
               if (headerSignIn) headerSignIn.click();
             }
           });
@@ -2089,13 +1903,15 @@
           normalizedId = "__SEARCH__:" + q;
         }
         const label = customLabel || virtualLabelFor(normalizedId);
-        navStack = [{ id: normalizedId, name: label }];
+        app.navStack = [{ id: normalizedId, name: label }];
         pushHash(normalizedId);
         openFolderAndReveal(normalizedId, label);
       }
 
       function bindDriveShortcuts() {
-        const wrap = document.getElementById("driveShortcuts");
+        const doc = app.document || (typeof document !== "undefined" ? document : null);
+        if (!doc) return;
+        const wrap = doc.getElementById("driveShortcuts");
         if (!wrap || wrap.dataset.bound === "1") return;
         wrap.dataset.bound = "1";
         wrap.querySelectorAll(".drive-shortcut-btn").forEach(function (btn) {
@@ -2104,8 +1920,8 @@
             if (rootId) openVirtualDriveRoot(rootId);
           });
         });
-        const form = document.getElementById("globalDriveSearchForm");
-        const input = document.getElementById("globalDriveSearch");
+        const form = doc.getElementById("globalDriveSearchForm");
+        const input = doc.getElementById("globalDriveSearch");
         if (form && input) {
           form.addEventListener("submit", function (e) {
             e.preventDefault();
@@ -2117,39 +1933,40 @@
       }
 
       function renderBreadcrumb() {
-        if (!navStack.length) {
-          breadcrumb.classList.remove("show");
-          if (mobileBar) { mobileBar.classList.remove("show"); mobileBar.setAttribute("aria-hidden", "true"); }
-          document.body.classList.remove("has-mobile-bar");
+        const doc = app.document || document;
+        if (!app.navStack.length) {
+          app.breadcrumb.classList.remove("show");
+          if (app.mobileBar) { app.mobileBar.classList.remove("show"); app.mobileBar.setAttribute("aria-hidden", "true"); }
+          doc.body.classList.remove("has-mobile-bar");
           return;
         }
 
-        breadcrumb.classList.add("show");
-        const canGoUp = navStack.length > 1;
+        app.breadcrumb.classList.add("show");
+        const canGoUp = app.navStack.length > 1;
 
         // อัปเดตแถบลัดล่างจอ (มือถือ)
-        if (mobileBar) {
-          mobileBar.classList.add("show");
-          mobileBar.setAttribute("aria-hidden", "false");
-          const mbUp = document.getElementById("mbUp");
+        if (app.mobileBar) {
+          app.mobileBar.classList.add("show");
+          app.mobileBar.setAttribute("aria-hidden", "false");
+          const mbUp = doc.getElementById("mbUp");
           if (mbUp) {
             mbUp.disabled = !canGoUp;
             mbUp.style.opacity = canGoUp ? "1" : "0.35";
           }
         }
-        document.body.classList.add("has-mobile-bar");
+        doc.body.classList.add("has-mobile-bar");
 
         let html = "";
         const chevron = '<span class="crumb-sep" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>';
 
-        navStack.forEach(function (item, i) {
+        app.navStack.forEach(function (item, i) {
           if (i > 0) html += chevron;
-          const isCurrent = i === navStack.length - 1;
+          const isCurrent = i === app.navStack.length - 1;
           const cls = isCurrent ? "crumb current" : "crumb";
-          const titleAttr = escapeHtml(item.name || "");
+          const titleAttr = app.escapeHtml(item.name || "");
           html += '<button type="button" class="' + cls + '" data-idx="' + i + '" title="' + titleAttr + '">' +
                   (isCurrent ? '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>' : '') +
-                  escapeHtml(item.name || "โฟลเดอร์") +
+                  app.escapeHtml(item.name || "โฟลเดอร์") +
                   '</button>';
         });
 
@@ -2168,10 +1985,10 @@
                   '</button>' +
                 '</span>';
 
-        breadcrumb.innerHTML = html;
-        const current = navStack[navStack.length - 1];
+        app.breadcrumb.innerHTML = html;
+        const current = app.navStack[app.navStack.length - 1];
         if (current && !isVirtualFolderId(current.id)) {
-          const favorite = document.createElement("button");
+          const favorite = doc.createElement("button");
           favorite.type = "button";
           favorite.className = "btn-ghost btn-sm";
           const isFavorite = loadFavoriteFolders().some(x => x.id === current.id);
@@ -2180,74 +1997,79 @@
           favorite.onclick = () => {
             const items = loadFavoriteFolders().filter(x => x.id !== current.id);
             if (!isFavorite) items.unshift({ id: current.id, name: current.name || "Drive" });
-            lsSet("gdv_favorites", JSON.stringify(items));
+            app.lsSet("gdv_favorites", JSON.stringify(items));
             renderFavoriteFolders();
             renderBreadcrumb();
           };
-          breadcrumb.appendChild(favorite);
+          app.breadcrumb.appendChild(favorite);
         }
 
-        breadcrumb.querySelectorAll(".crumb").forEach(function (btn) {
+        app.breadcrumb.querySelectorAll(".crumb").forEach(function (btn) {
           btn.addEventListener("click", function () {
             const idx = parseInt(btn.dataset.idx, 10);
-            if (idx === navStack.length - 1) return;
-            navStack = navStack.slice(0, idx + 1);
-            const target = navStack[navStack.length - 1];
+            if (idx === app.navStack.length - 1) return;
+            app.navStack = app.navStack.slice(0, idx + 1);
+            const target = app.navStack[app.navStack.length - 1];
             pushHash(target.id);
             openFolderAndReveal(target.id, target.name);
           });
         });
 
-        const bcUp = document.getElementById("bcUp");
+        const bcUp = doc.getElementById("bcUp");
         if (bcUp && canGoUp) bcUp.addEventListener("click", goUp);
 
-        const bcHome = document.getElementById("bcHome");
+        const bcHome = doc.getElementById("bcHome");
         if (bcHome) bcHome.addEventListener("click", goHome);
 
-        const bcBack = document.getElementById("bcBack");
+        const bcBack = doc.getElementById("bcBack");
         if (bcBack) bcBack.addEventListener("click", function () { smartBack(); });
 
-        if (typeof breadcrumb.scrollWidth === "number") {
-          breadcrumb.scrollLeft = breadcrumb.scrollWidth;
+        if (typeof app.breadcrumb.scrollWidth === "number") {
+          app.breadcrumb.scrollLeft = app.breadcrumb.scrollWidth;
         }
       }
 
       function goUp() {
-        if (navStack.length < 2) { goHome(); return; }
-        navStack.pop();
-        const parent = navStack[navStack.length - 1];
-        history.pushState({ fid: parent.id }, "", "#/f/" + encodeHashId(parent.id));
+        const hist = app.history || (typeof history !== "undefined" ? history : null);
+        if (app.navStack.length < 2) { goHome(); return; }
+        app.navStack.pop();
+        const parent = app.navStack[app.navStack.length - 1];
+        if (hist && hist.pushState) hist.pushState({ fid: parent.id }, "", "#/f/" + encodeHashId(parent.id));
         openFolderAndReveal(parent.id, parent.name);
       }
 
       function goHome(fromHistory) {
+        const doc = app.document || document;
+        const hist = app.history || (typeof history !== "undefined" ? history : null);
+        const loc = app.location || (typeof location !== "undefined" ? location : null);
         saveFolderPosition();
-        displayedFolderId = null;
-        if (typeof visibleFiles !== "undefined") visibleFiles = null;
+        app.displayedFolderId = null;
+        if ('visibleFiles' in app) app.visibleFiles = null;
         if (activeLoadMoreObserver) {
           try { activeLoadMoreObserver.disconnect(); } catch (_) {}
           activeLoadMoreObserver = null;
         }
-        ++folderRequest;
-        if (folderAbort) folderAbort.abort();
-        navStack = [];
+        ++app.folderRequest;
+        if (app.folderAbort) app.folderAbort.abort();
+        app.navStack = [];
         if (typeof updateDriveShortcutActive === "function") updateDriveShortcutActive(null);
-        filesWrap.innerHTML =
+        app.filesWrap.innerHTML =
           '<div class="state-box">' +
             '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>' +
             '<h3>ยังไม่ได้เปิดโฟลเดอร์</h3><p>วางลิงก์ Google Drive ข้างบนแล้วกด "เปิด" หรือเลือกจากคลังด้านล่าง</p>' +
           '</div>';
-        breadcrumb.classList.remove("show");
-        if (mobileBar) { mobileBar.classList.remove("show"); mobileBar.setAttribute("aria-hidden", "true"); }
-        document.body.classList.remove("has-mobile-bar");
-        if (mbSearch) mbSearch.disabled = true;
-        if (fromHistory !== true) { try { history.pushState(null, "", location.pathname + location.search); } catch(_) {} }
-        const collCard = document.getElementById("collectionsCard");
+        app.breadcrumb.classList.remove("show");
+        if (app.mobileBar) { app.mobileBar.classList.remove("show"); app.mobileBar.setAttribute("aria-hidden", "true"); }
+        doc.body.classList.remove("has-mobile-bar");
+        if (app.mbSearch) app.mbSearch.disabled = true;
+        if (fromHistory !== true && hist && hist.pushState && loc) { try { hist.pushState(null, "", loc.pathname + loc.search); } catch(_) {} }
+        const collCard = doc.getElementById("collectionsCard");
         if (collCard) collCard.scrollIntoView({ behavior: "smooth", block: "start" });
       }
 
       function currentHashId() {
-        const h = location.hash || "";
+        const loc = app.location || (typeof location !== "undefined" ? location : null);
+        const h = (loc && loc.hash) || "";
         let rawSearch = null;
         if (h.indexOf("#/f/__SEARCH__:") === 0) {
           rawSearch = h.slice("#/f/__SEARCH__:".length);
@@ -2273,66 +2095,44 @@
             id = "__SEARCH__:" + q;
           }
           const label = virtualLabelFor(id);
-          navStack = [{ id: id, name: label }];
+          app.navStack = [{ id: id, name: label }];
           listFolder(id, label);
           return;
         }
-        driveLink.value = "https://drive.google.com/drive/folders/" + id;
-        navStack = [{ id: id, name: "Drive" }];
+        app.driveLink.value = "https://drive.google.com/drive/folders/" + id;
+        app.navStack = [{ id: id, name: "Drive" }];
         listFolder(id);
-        ensureFolderName(id);
+        app.ensureFolderName(id);
       }
 
       function smartBack() {
-
-        const st = history.state;
-
+        const hist = app.history || (typeof history !== "undefined" ? history : null);
+        const loc = app.location || (typeof location !== "undefined" ? location : null);
+        const st = hist && hist.state;
         if (st && st.fid) {
-
-          try { history.back(); return; } catch (_) {}
-
+          try { hist.back(); return; } catch (_) {}
         }
-
-        if (navStack.length > 1) { goUp(); return; }
-
+        if (app.navStack.length > 1) { goUp(); return; }
         goHome();
-
-        try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
-
+        if (hist && hist.replaceState && loc) { try { hist.replaceState(null, "", loc.pathname + loc.search); } catch (_) {} }
       }
 
       function pushHash(id) {
+        const hist = app.history || (typeof history !== "undefined" ? history : null);
+        const loc = app.location || (typeof location !== "undefined" ? location : null);
+        const win = app.window || (typeof window !== "undefined" ? window : null);
         const encoded = encodeHashId(id);
-        try { history.pushState({ fid: id }, "", "#/f/" + encoded); }
-        catch (_) { location.hash = "#/f/" + encoded; }
-        if (typeof window !== "undefined" && typeof window.GDVSetActiveView === "function") window.GDVSetActiveView("browser", true);
+        try {
+          if (hist && hist.pushState) hist.pushState({ fid: id }, "", "#/f/" + encoded);
+          else if (loc) loc.hash = "#/f/" + encoded;
+        } catch (_) {
+          if (loc) loc.hash = "#/f/" + encoded;
+        }
+        if (win && typeof win.GDVSetActiveView === "function") win.GDVSetActiveView("browser", true);
       }
 
-    // Async function declarations are block-scoped to the `with` statement
-    // (unlike sync ones, Annex B does not hoist them out), so capture the four
-    // of them here, where their bindings are still visible. Sync functions are
-    // hoisted to the module IIFE and referenced directly in the export below.
-    // Copied bodies above are untouched; only this capture is new.
-    with (appApi) {
-      asyncBridge.fetchUserProfile = fetchUserProfile;
-      asyncBridge.openFolderAndReveal = openFolderAndReveal;
-      asyncBridge.findFolderCover = findFolderCover;
-      asyncBridge.listFolder = listFolder;
-      asyncBridge.refreshWorkerSession = refreshWorkerSession;
-      asyncBridge.loadSharedDrives = loadSharedDrives;
-    }
-  }
-
   // Publish the extracted API back to the main app (bridge direction: module -> app).
-  const {
-    fetchUserProfile,
-    openFolderAndReveal,
-    findFolderCover,
-    listFolder,
-    refreshWorkerSession,
-    loadSharedDrives,
-  } = asyncBridge;
-  appApi.explorer = {
+  app.explorer = {
     refreshClientIdStatus,
     refreshKeyStatus,
     refreshSettingsHint,
@@ -2386,7 +2186,7 @@
   if (typeof module !== "undefined" && module.exports) {
     // Node tests import the real module API and supply the bridge state; skip
     // browser-only startup effects (DOM rendering and initial hash navigation).
-    module.exports = appApi.explorer;
+    module.exports = app.explorer;
   } else {
     refreshClientIdStatus();
     refreshKeyStatus();
