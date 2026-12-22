@@ -2244,7 +2244,11 @@
       border:1px solid var(--border); color:var(--text); line-height:1.4;
     }
     .coll-stat-chip b { color:var(--text-strong); font-weight:700; }
+    .coll-stat-chip.is-btn { min-height:30px; padding:4px 10px; cursor:pointer; font-family:inherit; transition: border-color var(--transition), background var(--transition), transform var(--transition); }
+    .coll-stat-chip.is-btn:hover { border-color:var(--border-hover); transform: translateY(-1px); }
+    .coll-stat-chip.is-btn.is-active { box-shadow: 0 0 0 2px var(--accent-soft); border-color: var(--accent); }
     .coll-stat-chip.is-avail { border-color:rgba(16,185,129,0.3); background:rgba(16,185,129,0.08); color:var(--success); }
+    .coll-stat-chip.is-mirror { border-color:rgba(59,130,246,0.32); background:rgba(59,130,246,0.1); color:var(--accent-text); }
     .coll-stat-chip.is-dead { border-color:rgba(239,68,68,0.3); background:rgba(239,68,68,0.08); color:var(--danger); }
     .coll-stat-chip.is-unknown { border-color:var(--border); color:var(--muted); }
     #collSearch { padding-right:36px;max-width:100%; }
@@ -3106,7 +3110,7 @@ body.has-mobile-bar .mobile-bar { bottom: var(--tabs-chrome); }
   gap: 6px;
   margin-top: auto;
 }
-#collectionsCard .coll-actions > a {
+#collectionsCard .coll-actions > a:not(.btn-mirror-primary) {
   display: none;
 }
 #collectionsCard .coll-actions > .btn-primary {
@@ -3114,6 +3118,20 @@ body.has-mobile-bar .mobile-bar { bottom: var(--tabs-chrome); }
   min-width: 0;
   min-height: 36px;
   padding: 6px 10px;
+}
+#collectionsCard .coll-actions > .btn-primary.btn-mirror-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  background: var(--surface-subtle-hover);
+  color: var(--text-strong);
+  border: 1px solid var(--border-hover);
+}
+#collectionsCard .coll-actions > .btn-primary.btn-mirror-primary:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text-strong);
 }
 #collectionsCard .coll-actions > [data-tag] {
   flex: 0 0 auto;

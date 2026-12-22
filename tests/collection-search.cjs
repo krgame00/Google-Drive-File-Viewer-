@@ -144,6 +144,67 @@ vm.runInContext('const appApi=window.GDVCollectionApi;\n'+viewerJs.slice(tagStar
   const beforeStatusBadge = src.slice(src.indexOf('// Status banner'), src.indexOf('function statusBadge('));
   assert(!/renderChips\(\);\s*render\(\);/.test(beforeStatusBadge), 'renderChips(); render(); must not be called prematurely before filter initialization');
 
+  // Source tier & clickable source filter (all / drive / mirror / dead)
+  const tierStart = viewerJs.indexOf('function sourceTier(');
+  const tierEnd = viewerJs.indexOf('\n  }', tierStart);
+  assert(tierStart >= 0 && tierEnd > tierStart, 'sourceTier exists');
+  const srcCtx = {};
+  vm.createContext(srcCtx);
+  vm.runInContext(
+    'var q="",showDead=false,showNoDate=true,activeDate="all",activeQuality="all",activeSource="all";\n' +
+    'function effSq(c){if(typeof c.squirting!=="undefined")return !!c.squirting;return !!c.solo_squirt;}\n' +
+    viewerJs.slice(tierStart, tierEnd + 4) + '\n' +
+    src.slice(start, end + 4),
+    srcCtx
+  );
+  const driveItem = Object.assign({}, item, { dead: false });
+  const mirrorMega = Object.assign({}, item, { dead: true, mega_url: 'https://mega.nz/file/abc', mega_dead: false });
+  const mirrorOd = Object.assign({}, item, { dead: true, od_url: 'https://1drv.ms/u/xyz' });
+  const mirrorMf = Object.assign({}, item, { dead: true, mf_url: 'https://www.mediafire.com/file/xyz' });
+  const pureDead = Object.assign({}, item, { dead: true, mega_url: 'https://mega.nz/file/dead', mega_dead: true });
+
+  assert.equal(srcCtx.sourceTier(driveItem), 2);
+  assert.equal(srcCtx.sourceTier(mirrorMega), 1);
+  assert.equal(srcCtx.sourceTier(mirrorOd), 1);
+  assert.equal(srcCtx.sourceTier(mirrorMf), 1);
+  assert.equal(srcCtx.sourceTier(pureDead), 0);
+
+  vm.runInContext('activeSource="all";showDead=false;', srcCtx);
+  assert.equal(srcCtx.collMatches(driveItem), true);
+  assert.equal(srcCtx.collMatches(mirrorMega), true);
+  assert.equal(srcCtx.collMatches(pureDead), false);
+  vm.runInContext('showDead=true;', srcCtx);
+  assert.equal(srcCtx.collMatches(pureDead), true);
+
+  vm.runInContext('activeSource="drive";showDead=true;', srcCtx);
+  assert.equal(srcCtx.collMatches(driveItem), true);
+  assert.equal(srcCtx.collMatches(mirrorMega), false);
+  assert.equal(srcCtx.collMatches(pureDead), false);
+
+  vm.runInContext('activeSource="mirror";showDead=true;', srcCtx);
+  assert.equal(srcCtx.collMatches(driveItem), false);
+  assert.equal(srcCtx.collMatches(mirrorMega), true);
+  assert.equal(srcCtx.collMatches(mirrorOd), true);
+  assert.equal(srcCtx.collMatches(mirrorMf), true);
+  assert.equal(srcCtx.collMatches(pureDead), false);
+
+  vm.runInContext('activeSource="dead";showDead=false;', srcCtx);
+  assert.equal(srcCtx.collMatches(driveItem), false);
+  assert.equal(srcCtx.collMatches(mirrorMega), true);
+  assert.equal(srcCtx.collMatches(pureDead), true);
+
+  // Filter reset, mirror button labels, and CSS specificity
+  const expandBlock = viewerJs.slice(viewerJs.indexOf('if(expandBtn) expandBtn.addEventListener'), viewerJs.indexOf('var mobileViewBtn='));
+  assert.match(expandBlock, /activeSource="all";\s*syncSourceFilterChips\(\);/, '#collExpandAll must reset activeSource and chip states');
+  for (const label of ['เปิด MEGA ↗', 'เปิด OneDrive ↗', 'เปิด MediaFire ↗', 'ลิงก์เสีย']) {
+    assert.equal(viewerJs.includes(label), true, 'collection-viewer.js must render ' + label);
+  }
+  assert.equal(viewerJs.includes('btn-mirror-primary" href='), true);
+  assert.equal(/class="btn-primary btn-mirror-primary"[^>]*style="text-decoration:none;display:inline-flex/.test(viewerJs), false, 'mirror buttons must rely on CSS rather than inline flex override');
+  assert.match(css, /#collectionsCard \.coll-actions > a:not\(\.btn-mirror-primary\)\s*\{\s*display:\s*none;/s);
+  assert.match(css, /#collectionsCard \.coll-actions > \.btn-primary\.btn-mirror-primary\s*\{[^}]*background:\s*var\(--surface-subtle-hover\);/s);
+  assert.match(css, /#collectionsCard \.coll-actions > \.btn-primary\.btn-mirror-primary:hover\s*\{[^}]*background:\s*var\(--accent-soft\);/s);
+
   console.log('PASS collection search normalize and check-time constant');
 })().catch(err => { console.error(err); process.exit(1); });
 

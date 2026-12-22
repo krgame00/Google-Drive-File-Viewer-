@@ -363,27 +363,57 @@
     qualWrap.style.display = shown > 1 ? "" : "none";
   }
 
-  // Status banner — dead + no-date summary
+  var activeSource = "all"; // "all" | "drive" | "mirror" | "dead"
+
+  function sourceTier(c){
+    if(!c.dead) return 2; // Drive พร้อม
+    var hasMirror = (!!c.mega_url && !c.mega_dead) || !!c.od_url || !!c.mf_url;
+    return hasMirror ? 1 : 0; // 1 = Mirror สำรอง, 0 = เสียทั้งหมด
+  }
+
+  function syncSourceFilterChips(){
+    var el=document.getElementById("collMissing");
+    if(!el) return;
+    el.querySelectorAll("[data-source-filter]").forEach(function(b){
+      var on = b.getAttribute("data-source-filter") === activeSource;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  // Status banner — clickable source filter chips (Drive พร้อม / Mirror สำรอง / ย้าย-เสีย)
   (function(){
     var el=document.getElementById("collMissing");
     if(!el) return;
-    var dead=XBEP_COLLECTION.filter(function(c){var da=!c.dead, ma=!!c.mega_url && !c.mega_dead; return !(da||ma);}).length;
-    var nodate=XBEP_COLLECTION.filter(function(c){var da=!c.dead, ma=!!c.mega_url && !c.mega_dead; if(!(da||ma)) return false; return (!c.drive_name || c.drive_name==="มืด" || c.drive_name==="โฟลเดอร์ไม่มีชื่อ" || !/\d{1,2}\.\d{1,2}\.\d{2}/.test(c.drive_name||""));}).length;
-    var alive=XBEP_COLLECTION.length-dead;
     var dismissed = localStorage.getItem("gdv_coll_banner_dismiss")==="1";
     if(dismissed){ el.style.display="none"; return; }
     var totalCount = (typeof COLL_TOTAL_COUNT === "number") ? COLL_TOTAL_COUNT : XBEP_COLLECTION.length;
-    var driveOk = XBEP_COLLECTION.filter(c=>c.dead===false).length;
-    var driveDead = (typeof COLL_DRIVE_DEAD_COUNT === "number") ? COLL_DRIVE_DEAD_COUNT : XBEP_COLLECTION.filter(c=>c.dead===true).length;
-    var driveUnknown = Math.max(0, totalCount - driveOk - driveDead);
-    el.innerHTML = '<span class="coll-stat-chip">📦 ทั้งหมด <b>' + totalCount + '</b></span>' +
-                   '<span class="coll-stat-chip is-avail">🟢 Drive พร้อม <b>' + driveOk + '</b></span>' +
-                   (driveDead ? '<span class="coll-stat-chip is-dead">🔴 ย้าย/เสีย <b>' + driveDead + '</b></span>' : '') +
-                   (driveUnknown ? '<span class="coll-stat-chip is-unknown">⚪ ยังไม่ตรวจ <b>' + driveUnknown + '</b></span>' : '');
+    var driveOk = XBEP_COLLECTION.filter(function(c){ return c.dead===false; }).length;
+    var mirrorOnly = XBEP_COLLECTION.filter(function(c){ return c.dead===true && sourceTier(c)===1; }).length;
+    var playableCount = driveOk + mirrorOnly;
+    var driveDead = (typeof COLL_DRIVE_DEAD_COUNT === "number") ? COLL_DRIVE_DEAD_COUNT : XBEP_COLLECTION.filter(function(c){ return c.dead===true; }).length;
+    el.innerHTML =
+      '<button type="button" class="coll-stat-chip is-btn is-active" data-source-filter="all" aria-pressed="true">📦 เปิดได้ <b>' + playableCount + '</b> / ' + totalCount + '</button>' +
+      '<button type="button" class="coll-stat-chip is-btn is-avail" data-source-filter="drive" aria-pressed="false">🟢 Drive พร้อม <b>' + driveOk + '</b></button>' +
+      (mirrorOnly ? '<button type="button" class="coll-stat-chip is-btn is-mirror" data-source-filter="mirror" aria-pressed="false">🔗 Mirror สำรอง <b>' + mirrorOnly + '</b></button>' : '') +
+      (driveDead ? '<button type="button" class="coll-stat-chip is-btn is-dead" data-source-filter="dead" aria-pressed="false">🔴 ย้าย/เสีย <b>' + driveDead + '</b></button>' : '');
     el.style.display="flex";
     el.style.background="transparent";
     el.style.border="none";
     el.style.padding="4px 0";
+    el.addEventListener("click", function(ev){
+      var btn = ev.target && ev.target.closest ? ev.target.closest("[data-source-filter]") : null;
+      if(!btn) return;
+      var next = btn.getAttribute("data-source-filter") || "all";
+      activeSource = (activeSource === next && next !== "all") ? "all" : next;
+      syncSourceFilterChips();
+      collPage = 1;
+      if(activeSource === "dead" && typeof ensureDeadLoaded === "function"){
+        ensureDeadLoaded().then(function(){ render(); });
+      } else {
+        render();
+      }
+    });
   })();
 
 
@@ -398,7 +428,11 @@
     var driveAlive = !c.dead;
     var megaAlive = !!c.mega_url && !c.mega_dead;
     var anyAlive = driveAlive || megaAlive || !!c.od_url || !!c.mf_url;
-    if(!anyAlive && !showDead) return false;
+    var srcMode = (typeof activeSource !== "undefined") ? activeSource : "all";
+    if(srcMode === "drive" && !driveAlive) return false;
+    if(srcMode === "mirror" && (driveAlive || !anyAlive)) return false;
+    if(srcMode === "dead" && driveAlive) return false;
+    if(srcMode !== "dead" && !anyAlive && !showDead) return false;
     var isNoDate = !c.dead && (!c.drive_name || c.drive_name==="มืด" || c.drive_name==="โฟลเดอร์ไม่มีชื่อ" || !/\d{1,2}\.\d{1,2}\.\d{2}/.test(c.drive_name||""));
     if(isNoDate && !showNoDate) return false;
     if((typeof showSoloSquirt !== "undefined" && showSoloSquirt) && !effSq(c)) return false;
@@ -471,7 +505,7 @@
       var base=cats.includes("uh4k")?4:cats.includes("hd1080")?3:cats.includes("hd720")?2:cats.includes("sd")?1:0;
       return base+(cats.includes("long60m")?0.5:0);
     }
-    filtered.sort(function(a,b){if(sortMode==="name") return (a.drive_name||a.title||"").localeCompare(b.drive_name||b.title||"","th",{numeric:true});if(sortMode==="quality"){var qd=qualityRank(b)-qualityRank(a);if(qd) return qd;}var ad=dateKey(a.date),bd=dateKey(b.date);if(!ad || !bd) return ad ? -1 : bd ? 1 : 0;return sortMode==="oldest" ? ad-bd : bd-ad;});
+    filtered.sort(function(a,b){if(sortMode==="name") return (a.drive_name||a.title||"").localeCompare(b.drive_name||b.title||"","th",{numeric:true});var td=sourceTier(b)-sourceTier(a);if(td && activeSource==="all") return td;if(sortMode==="quality"){var qd=qualityRank(b)-qualityRank(a);if(qd) return qd;}var ad=dateKey(a.date),bd=dateKey(b.date);if(!ad || !bd) return ad ? -1 : bd ? 1 : 0;return sortMode==="oldest" ? ad-bd : bd-ad;});
     grid.innerHTML="";
 
     var totalDisplayCount = (typeof COLL_TOTAL_COUNT === "number") ? COLL_TOTAL_COUNT : XBEP_COLLECTION.length;
@@ -549,7 +583,15 @@
         (driveNameTxt && driveNameTxt!=="มืด" ? '<div class="coll-id">'+recoEsc(driveNameTxt)+'</div>' : '')+
         '<div class="coll-status">' + statusBadge('Drive', c.dead) + (c.mega_url ? statusBadge('MEGA', c.mega_dead) : '') + '</div>' +
         '<div class="coll-actions">'+
-          '<button type="button" class="btn-primary" data-open="'+recoEsc(c.id)+'"'+(isDead?' disabled title="ไม่มีลิงก์ที่ใช้งานได้"':(!driveAliveLocal?' disabled title="Drive ใช้ไม่ได้ — เลือกลิงก์สำรอง"':''))+' style="flex:1">เปิด</button>'+
+          (driveAliveLocal
+            ? '<button type="button" class="btn-primary" data-open="'+recoEsc(c.id)+'" style="flex:1">เปิด</button>'
+            : (megaAliveLocal
+                ? '<a class="btn-primary btn-mirror-primary" href="'+recoEsc(c.mega_url)+'" target="_blank" rel="noopener">เปิด MEGA ↗</a>'
+                : (hasOD
+                    ? '<a class="btn-primary btn-mirror-primary" href="'+recoEsc(c.od_url)+'" target="_blank" rel="noopener">เปิด OneDrive ↗</a>'
+                    : (hasMF
+                        ? '<a class="btn-primary btn-mirror-primary" href="'+recoEsc(c.mf_url)+'" target="_blank" rel="noopener">เปิด MediaFire ↗</a>'
+                        : '<button type="button" class="btn-primary" data-open="'+recoEsc(c.id)+'" disabled title="ไม่มีลิงก์ที่ใช้งานได้" style="flex:1">ลิงก์เสีย</button>'))))+
           tagBtn+
           '<details class="coll-more"><summary title="ลิงก์สำรองและตรวจสอบลิงก์" aria-label="ตัวเลือกเพิ่มเติม">⋯</summary><div class="coll-more-links">'+driveBtn+megaBtn+odBtn+mfBtn+'</div></details>'+
         '</div>';
@@ -697,6 +739,7 @@
     localStorage.setItem("gdv_coll_date","all"); 
 
     activeQuality="all"; localStorage.setItem("gdv_coll_quality","all");
+    activeSource="all"; syncSourceFilterChips();
 
   // Missing days banner
 
