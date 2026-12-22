@@ -926,11 +926,18 @@
     if(!recoBody) return;
     const v=recoCurrent.video, c=recoCurrent.folder;
     const thumb=v.thumbnailLink
-      ?'<div class="reco-media"><img class="reco-thumb" src="'+recoEsc(v.thumbnailLink)+'" alt="" referrerpolicy="no-referrer" onerror="this.parentNode.classList.add(\'reco-media-empty\');this.remove();"></div>'
+      ?'<div class="reco-media"><img class="reco-thumb" src="'+recoEsc(v.thumbnailLink)+'" alt="" referrerpolicy="no-referrer"></div>'
       :'<div class="reco-media reco-media-empty"></div>';
     recoBody.innerHTML=thumb+
       '<div class="reco-name">'+recoEsc(v.name)+'</div>'+
       '<div class="reco-from">จากคลัง '+recoEsc(c.title||c.id)+'</div>';
+    const recoImg = recoBody.querySelector ? recoBody.querySelector(".reco-thumb") : null;
+    if (recoImg && recoImg.addEventListener) {
+      recoImg.addEventListener("error", function () {
+        if (recoImg.parentNode && recoImg.parentNode.classList) recoImg.parentNode.classList.add("reco-media-empty");
+        if (recoImg.remove) recoImg.remove();
+      });
+    }
     if(recoPlayBtn){ recoPlayBtn.hidden=false; recoPlayBtn.disabled=false; }
     if(recoRerollBtn) recoRerollBtn.disabled=false;
   }

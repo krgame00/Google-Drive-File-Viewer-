@@ -670,7 +670,7 @@
 
           open.innerHTML = `
             <div class="resume-thumb-box is-folder${safeThumbUrl ? ' has-thumb' : ''}" aria-hidden="true">
-              ${safeThumbUrl ? `<img class="resume-thumb-img loaded" src="${safeThumbUrl}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';this.parentElement.classList.remove('has-thumb')" />` : ''}
+              ${safeThumbUrl ? `<img class="resume-thumb-img loaded" src="${safeThumbUrl}" alt="" loading="lazy" referrerpolicy="no-referrer" />` : ''}
               <span class="resume-play-glyph">📁</span>
             </div>
             <div class="resume-info">
@@ -678,6 +678,13 @@
               <span class="resume-time-tag">★ โฟลเดอร์โปรด</span>
             </div>
           `;
+          const favImg = open.querySelector ? open.querySelector(".resume-thumb-img") : null;
+          if (favImg && favImg.addEventListener) {
+            favImg.addEventListener("error", function () {
+              favImg.style.display = "none";
+              if (favImg.parentElement && favImg.parentElement.classList) favImg.parentElement.classList.remove("has-thumb");
+            });
+          }
           open.onclick = () => {
             if (win && win.closeMyLibraryDrawer) win.closeMyLibraryDrawer();
             app.navStack = [{ id: item.id, name: item.name }];
@@ -1377,7 +1384,7 @@
           let thumbHtml = app.genericIconSvg(iconKind);
           if (f.thumbnailLink && !isFolder) {
             const cardThumb = sanitizeThumbUrl(upgradeDriveThumbUrl(f.thumbnailLink, 480));
-            if (cardThumb) thumbHtml += '<img class="thumb-img" src="' + cardThumb + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'" />';
+            if (cardThumb) thumbHtml += '<img class="thumb-img" src="' + cardThumb + '" alt="" loading="lazy" referrerpolicy="no-referrer" />';
           }
           const ext = app.fileExt(f.name);
           const badgeText = isFolder ? "Folder" : kind !== "file" ? kind : iconKind === "pdf" ? "PDF" : (ext || "file");
@@ -1412,6 +1419,10 @@
         }
 
         function bindChunkHandlers(container) {
+          container.querySelectorAll(".thumb-img:not([data-bound])").forEach(function (img) {
+            img.dataset.bound = "1";
+            img.addEventListener("error", function () { img.style.display = "none"; });
+          });
           container.querySelectorAll(".file-card:not([data-bound])").forEach(function (card) {
             card.dataset.bound = "1";
             card.addEventListener("click", function () {

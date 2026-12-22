@@ -7,6 +7,7 @@
   <meta charset="UTF-8" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://drive.google.com https://*.googleusercontent.com https://*.google.com https://*.gstatic.com; media-src 'self' blob: data: https://google-drive-file-viewer.missnlpp9.workers.dev https://drive.usercontent.google.com https://drive.google.com https://www.googleapis.com https://*.googleusercontent.com; connect-src 'self' blob: data: https://www.googleapis.com https://accounts.google.com https://google-drive-file-viewer.missnlpp9.workers.dev https://drive.usercontent.google.com https://drive.google.com https://*.googleusercontent.com https://cdn.jsdelivr.net; frame-src 'self' blob: https://drive.google.com https://docs.google.com https://accounts.google.com; worker-src 'self' blob: https://cdn.jsdelivr.net; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
 
   <title>Google Drive File Viewer</title>
 
@@ -35,7 +36,7 @@
 
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 
-  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
+  <link id="googleFontsPreload" rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
 
 
@@ -710,22 +711,22 @@
 
   <script src="video-cache.js?v=20261102-r1" defer></script>
   <script src="stream-protocol.js?v=20261104-r1" defer></script>
-  <script src="nav-shell.js?v=20261222-r1" defer></script>
+  <script src="nav-shell.js?v=20261222-r2" defer></script>
   <script src="app-state.js?v=20261222-r1" defer></script>
-  <script src="personal-sync.js?v=20261222-r1" defer></script>
+  <script src="personal-sync.js?v=20261222-r2" defer></script>
   <script src="library-drawer.js?v=20261222-r1" defer></script>
   <script src="app-core.js?v=20261222-r2" defer></script>
   <script src="video-runners.js?v=20261222-r1" defer></script>
   <script src="video-codec.js?v=20261205-r3" defer></script>
   <script src="video-seek-preview.js?v=20261205-r3" defer></script>
   <script src="video-trace.js?v=20261205-r3" defer></script>
-  <script src="video-library.js?v=20261222-r2" defer></script>
+  <script src="video-library.js?v=20261222-r3" defer></script>
   <script src="video-preview-layout.js?v=20261205-r3" defer></script>
   <script src="video-player.js?v=20261222-r2" defer></script>
-  <script src="drive-explorer.js?v=20261222-r3" defer></script>
+  <script src="drive-explorer.js?v=20261222-r4" defer></script>
   <script src="media-lightbox.js?v=20261222-r1" defer></script>
   <script src="collections-alive.js?v=20261222-r1" defer></script>
-  <script src="collection-viewer.js?v=20261222-r1" defer></script>
+  <script src="collection-viewer.js?v=20261222-r2" defer></script>
 
 </body>
 

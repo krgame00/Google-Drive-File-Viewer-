@@ -1,6 +1,9 @@
 (function () {
   'use strict';
 
+  var fontLink = document.getElementById("googleFontsPreload");
+  if (fontLink && fontLink.rel === "preload") fontLink.rel = "stylesheet";
+
   var rail = document.getElementById("pageRail");
   if (!rail) return;
   var tabs = document.getElementById("mobileTabs");

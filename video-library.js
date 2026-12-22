@@ -230,6 +230,32 @@ function createVideoLibraryImpl(app, deps) {
     if (typeof app.pruneVpos === 'function') app.pruneVpos(100);
   }
 
+  function bindThumbImage(container, selector, opts) {
+    if (!container || typeof container.querySelector !== "function") return;
+    const img = container.querySelector(selector);
+    if (!img || typeof img.addEventListener !== "function") return;
+    const markLoaded = function () {
+      if (img.classList) img.classList.add("loaded");
+      if (opts && opts.markParentLoaded && img.parentElement && img.parentElement.classList) {
+        img.parentElement.classList.add("has-thumb");
+      }
+    };
+    img.addEventListener("load", markLoaded);
+    img.addEventListener("error", function () {
+      if (img.style) img.style.display = "none";
+      if (opts && opts.markParentLoaded && img.parentElement && img.parentElement.classList) {
+        img.parentElement.classList.remove("has-thumb");
+      }
+      if (opts && opts.fallbackId) {
+        const win = getWindow();
+        if (win && typeof win.tryLoadDriveThumbnail === "function") {
+          win.tryLoadDriveThumbnail(opts.fallbackId, img);
+        }
+      }
+    });
+    if (img.complete && img.naturalWidth > 0) markLoaded();
+  }
+
   function renderContinueWatching() {
     const doc = getDocument();
     if (!doc) return;
@@ -282,7 +308,7 @@ function createVideoLibraryImpl(app, deps) {
 
       button.innerHTML = `
         <div class="resume-thumb-box${cachedThumb ? ' has-thumb' : ''}" aria-hidden="true">
-          <img class="resume-thumb-img${cachedThumb ? ' loaded' : ''}" src="${safeThumbUrl}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';this.parentElement.classList.remove('has-thumb');if(window.tryLoadDriveThumbnail)window.tryLoadDriveThumbnail('${safeId}',this)" onload="this.classList.add('loaded');this.parentElement.classList.add('has-thumb')" />
+          <img class="resume-thumb-img${cachedThumb ? ' loaded' : ''}" data-thumb-id="${safeId}" src="${safeThumbUrl}" alt="" referrerpolicy="no-referrer" />
           <span class="resume-play-glyph">▶</span>
           <div class="resume-progress-track"><div class="resume-progress-bar" style="width:${progressPercent}%"></div></div>
         </div>
@@ -291,6 +317,7 @@ function createVideoLibraryImpl(app, deps) {
           <span class="resume-time-tag">⏱ ดูต่อ ${minutes}:${seconds}</span>
         </div>
       `;
+      bindThumbImage(button, ".resume-thumb-img", { markParentLoaded: true, fallbackId: safeId });
       button.onclick = () => {
         if (win && win.closeMyLibraryDrawer) win.closeMyLibraryDrawer();
         lsSet("gdv_vpos_" + item.id, item.position);
@@ -340,9 +367,10 @@ function createVideoLibraryImpl(app, deps) {
     thumbBox.className = "cw-hero-thumb" + (cachedThumb ? " has-thumb" : "");
     thumbBox.setAttribute("aria-hidden", "true");
     thumbBox.innerHTML = `
-      <img class="cw-hero-img${cachedThumb ? ' loaded' : ''}" src="${safeThumbUrl}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';this.parentElement.classList.remove('has-thumb');if(window.tryLoadDriveThumbnail)window.tryLoadDriveThumbnail('${safeId}',this)" onload="this.classList.add('loaded');this.parentElement.classList.add('has-thumb')" />
+      <img class="cw-hero-img${cachedThumb ? ' loaded' : ''}" data-thumb-id="${safeId}" src="${safeThumbUrl}" alt="" referrerpolicy="no-referrer" />
       <div class="cw-hero-progress"><div class="cw-hero-progress-bar" style="width:${progressPercent}%"></div></div>
     `;
+    bindThumbImage(thumbBox, ".cw-hero-img", { markParentLoaded: true, fallbackId: safeId });
     const info = doc.createElement("div");
     info.className = "cw-hero-info";
     const label = doc.createElement("span");
@@ -421,10 +449,11 @@ function createVideoLibraryImpl(app, deps) {
       card.className = "cw-shelf-card";
       card.title = item.name || "วิดีโอ";
       card.innerHTML =
-        '<img class="cw-shelf-img' + (cachedThumb ? " loaded" : "") + '" src="' + thumbUrl + '" alt="" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'" onload="this.classList.add(\'loaded\')" />' +
+        '<img class="cw-shelf-img' + (cachedThumb ? " loaded" : "") + '" src="' + thumbUrl + '" alt="" referrerpolicy="no-referrer" />' +
         '<span class="cw-shelf-progress"><i style="width:' + progressPercent + '%"></i></span>' +
         '<span class="cw-shelf-name">' + safeName + '</span>' +
         '<span class="cw-shelf-meta">ดูต่อที่ ' + minutes + ":" + seconds + " · " + progressPercent + "%</span>";
+      bindThumbImage(card, ".cw-shelf-img", { markParentLoaded: false });
       card.onclick = function () {
         if (win && win.closeMyLibraryDrawer) win.closeMyLibraryDrawer();
         lsSet("gdv_vpos_" + item.id, item.position);

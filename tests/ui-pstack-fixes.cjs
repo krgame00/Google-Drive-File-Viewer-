@@ -213,8 +213,8 @@ test('manifest.webmanifest and index.html PWA tags ship valid PNG icons, GitHub 
   assert.match(html, /<meta\s+name="apple-mobile-web-app-status-bar-style"\s+content="black"\s*\/>/);
   assert.equal(html.includes('content="black-translucent"'), false, 'avoid black-translucent overlap without body safe-area-inset-top');
   assert.match(html, /src="app-core\.js\?v=20261222-r2"/);
-  assert.match(html, /src="video-library\.js\?v=20261222-r2"/);
-  assert.match(html, /src="drive-explorer\.js\?v=20261222-r3"/);
+  assert.match(html, /src="video-library\.js\?v=20261222-r3"/);
+  assert.match(html, /src="drive-explorer\.js\?v=20261222-r4"/);
   assert.match(html, /src="media-lightbox\.js\?v=20261222-r1"/);
   assert.match(html, /src="collections-(?:data|alive)\.js\?v=\d{8}-r\d+"/);
 });
@@ -273,7 +273,8 @@ test('nav-shell.js switches views, tracks #/f/ hash navigation, and binds / shor
     },
     addEventListener() {}
   };
-  const els = { pageRail: rail, mobileTabs: tabs, pageShell: shell, topSearch };
+  const fontLink = { rel: 'preload' };
+  const els = { pageRail: rail, mobileTabs: tabs, pageShell: shell, topSearch, googleFontsPreload: fontLink };
   const win = {
     addEventListener(ev, fn) { listeners.win[ev] = fn; },
     scrollTo(x, y) { scrolls.push([x, y]); }
@@ -288,6 +289,7 @@ test('nav-shell.js switches views, tracks #/f/ hash navigation, and binds / shor
   vm.runInContext(code, ctx);
 
   assert.equal(activeViewAttr, 'browser', 'initial #/f/ hash selects browser view');
+  assert.equal(fontLink.rel, 'stylesheet', 'nav-shell promotes preloaded Google Fonts link to stylesheet');
   assert.equal(railBtns.browser.hasClass('on'), true);
   assert.equal(tabBtns.browser.hasClass('on'), true);
 

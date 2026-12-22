@@ -57,7 +57,8 @@ test('video-library sanitizes malicious thumbnail URLs, file IDs, and avoids dou
 
   assert.ok(!heroThumb.innerHTML.includes('javascript:'), 'hero thumb must strip javascript: URLs');
   assert.ok(!heroThumb.innerHTML.includes("alert(1)"), 'hero onerror must strip injection from file id');
-  assert.ok(heroThumb.innerHTML.includes("window.tryLoadDriveThumbnail('abc123alert1',this)"), 'hero onerror keeps only safe Drive ID characters');
+  assert.ok(heroThumb.innerHTML.includes('data-thumb-id="abc123alert1"'), 'hero thumbnail keeps only safe Drive ID characters');
+  assert.equal(/\bon(?:load|error)=/i.test(heroThumb.innerHTML), false, 'hero thumbnail must not emit inline onload/onerror handlers');
   assert.equal(heroTitle.title, badName, 'hero DOM .title property must not be double-escaped');
 
   lib.renderCwShelf(items);
@@ -127,4 +128,69 @@ test('drive-explorer renderFavoriteFolders sanitizes cached thumbnails and escap
     if (prevDoc === undefined) delete global.document; else global.document = prevDoc;
     if (prevLS === undefined) delete global.localStorage; else global.localStorage = prevLS;
   }
+});
+
+test('video-library attaches DOM error listener to trigger tryLoadDriveThumbnail without inline handlers', () => {
+  const probed = [];
+  const heroListeners = {};
+  const heroImg = {
+    style: {},
+    classList: { add() {}, remove() {} },
+    parentElement: { classList: { add() {}, remove() {} } },
+    addEventListener(type, fn) { heroListeners[type] = fn; }
+  };
+  const els = { cwHero: makeMockEl('div') };
+  const doc = {
+    getElementById(id) { return els[id] || null; },
+    createElement(tag) {
+      const el = makeMockEl(tag);
+      el.querySelector = (sel) => sel === '.cw-hero-img' ? heroImg : null;
+      return el;
+    }
+  };
+  const app = {
+    document: doc,
+    window: { tryLoadDriveThumbnail(id, node) { probed.push([id, node]); } },
+    mediaThumbs: {},
+    lsGet: () => null,
+    lsSet: () => {},
+    lsRemove: () => {}
+  };
+  const lib = createVideoLibrary(app, { getOpenVideo: () => () => {} });
+  lib.renderCwHero([{ id: "abc123');alert(1);//", name: 'Clip', position: 10, duration: 100 }]);
+  assert.equal(typeof heroListeners.error, 'function', 'hero thumbnail binds DOM error listener');
+  heroListeners.error();
+  assert.equal(heroImg.style.display, 'none');
+  assert.deepEqual(probed, [['abc123alert1', heroImg]]);
+});
+
+test('CSP meta, zero inline event handlers, and SHA-pinned GitHub Actions are enforced', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rootDir = path.resolve(__dirname, '..');
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const cspMatch = html.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i);
+  assert.ok(cspMatch, 'index.html must declare Content-Security-Policy meta tag');
+  const csp = cspMatch[1];
+  const scriptSrc = (csp.match(/script-src\s+([^;]+)/i) || [])[1] || '';
+  assert.equal(scriptSrc.includes("'unsafe-inline'"), false, 'CSP script-src must not allow unsafe-inline');
+  assert.equal(scriptSrc.includes("'unsafe-eval'"), false, 'CSP script-src must not allow unsafe-eval');
+  assert.match(csp, /object-src\s+'none'/i);
+  assert.equal(/frame-ancestors/i.test(csp), false, 'meta CSP must omit frame-ancestors to avoid ignored-directive warnings');
+
+  for (const file of ['index.html', 'collection-viewer.js', 'drive-explorer.js', 'personal-sync.js', 'video-library.js']) {
+    const src = fs.readFileSync(path.join(rootDir, file), 'utf8');
+    assert.equal(/\bon(?:load|error|click|change|input|submit)=/i.test(src), false, file + ' must not contain inline event handlers');
+  }
+
+  for (const wf of ['.github/workflows/tests.yml', '.github/workflows/daily-drive-check.yml']) {
+    const yml = fs.readFileSync(path.join(rootDir, wf), 'utf8');
+    const usesMatches = [...yml.matchAll(/uses:\s*actions\/([^\s]+)/g)];
+    assert.ok(usesMatches.length >= 2, wf + ' should declare GitHub Actions steps');
+    for (const m of usesMatches) {
+      assert.match(m[1], /^[^@]+@[0-9a-f]{40}$/, wf + ' must pin actions/' + m[1] + ' to a 40-char commit SHA');
+    }
+  }
+  const testsYml = fs.readFileSync(path.join(rootDir, '.github/workflows/tests.yml'), 'utf8');
+  assert.match(testsYml, /node\s+tools\/health_check\.js/, 'tests.yml must run node tools/health_check.js');
 });

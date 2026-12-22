@@ -236,7 +236,7 @@
 
         open.innerHTML = `
             <div class="resume-thumb-box ${isVid ? "is-video" : "is-img"}${cachedThumb ? " has-thumb" : ""}" aria-hidden="true">
-              <img class="resume-thumb-img${cachedThumb ? " loaded" : ""}" src="${safeThumbUrl}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';this.parentElement.classList.remove('has-thumb');if(window.tryLoadDriveThumbnail)window.tryLoadDriveThumbnail('${safeId}',this)" onload="this.classList.add('loaded');this.parentElement.classList.add('has-thumb')" />
+              <img class="resume-thumb-img${cachedThumb ? " loaded" : ""}" data-thumb-id="${safeId}" src="${safeThumbUrl}" alt="" referrerpolicy="no-referrer" />
               <span class="resume-play-glyph">${icon}</span>
             </div>
             <div class="resume-info">
@@ -244,6 +244,20 @@
               <span class="resume-time-tag">${kindLabel}</span>
             </div>
           `;
+        const thumbImg = open.querySelector ? open.querySelector(".resume-thumb-img") : null;
+        if (thumbImg && thumbImg.addEventListener) {
+          const markLoaded = () => {
+            thumbImg.classList.add("loaded");
+            if (thumbImg.parentElement) thumbImg.parentElement.classList.add("has-thumb");
+          };
+          thumbImg.addEventListener("load", markLoaded);
+          thumbImg.addEventListener("error", () => {
+            thumbImg.style.display = "none";
+            if (thumbImg.parentElement) thumbImg.parentElement.classList.remove("has-thumb");
+            if (window.tryLoadDriveThumbnail) window.tryLoadDriveThumbnail(safeId, thumbImg);
+          });
+          if (thumbImg.complete && thumbImg.naturalWidth > 0) markLoaded();
+        }
         open.onclick = () => {
           if (window.closeMyLibraryDrawer) window.closeMyLibraryDrawer();
           handleFileClick(item.id, item.kind, item.name);
