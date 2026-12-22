@@ -527,6 +527,27 @@ test('auth endpoints require allowed Origin, fail closed without SESSION_SECRET,
   const {createDriveWorker, isOriginAllowed} = await worker;
   assert.equal(isOriginAllowed(null), false, 'missing Origin is not treated as allowlisted');
   assert.equal(isOriginAllowed(''), false);
+  for (const ok of [
+    'https://krgame00.github.io',
+    'http://localhost',
+    'http://localhost:8765',
+    'http://127.0.0.1',
+    'http://127.0.0.1:3000',
+  ]) {
+    assert.equal(isOriginAllowed(ok), true, 'expected allowed Origin: ' + ok);
+  }
+  for (const bad of [
+    'http://localhost:80@evil.example',
+    'http://127.0.0.1:80@evil.example',
+    'http://localhost:8765/path',
+    'http://localhost:99999',
+    'http://localhost:evil',
+    'http://localhost:',
+    'http://localhost.evil.example:8765',
+    'https://localhost:8765',
+  ]) {
+    assert.equal(isOriginAllowed(bad), false, 'expected rejected Origin: ' + bad);
+  }
 
   let upstreamCalls = 0;
   const app = createDriveWorker(async () => {
@@ -546,6 +567,13 @@ test('auth endpoints require allowed Origin, fail closed without SESSION_SECRET,
     assert.equal(res.status, 403, ep + ' must reject missing Origin');
     assert.equal((await res.json()).error, 'forbiddenOrigin');
   }
+  const spoofOriginRes = await app.fetch(new Request('https://worker.test/auth/refresh', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: 'http://localhost:80@evil.example'},
+    body: JSON.stringify({sessionToken: 's'}),
+  }), envFull);
+  assert.equal(spoofOriginRes.status, 403, '/auth/refresh must reject spoofed localhost Origin');
+  assert.equal((await spoofOriginRes.json()).error, 'forbiddenOrigin');
 
   const originHeaders = {'Content-Type': 'application/json', Origin: 'https://krgame00.github.io'};
   const envNoSessionSecret = {GOOGLE_CLIENT_ID: 'cid-1', GOOGLE_CLIENT_SECRET: 'sec-1'};

@@ -1,5 +1,5 @@
 // Public files only. Never forward an account token or Google cookies.
-export const WORKER_REVISION = '2026-12-22-r2';
+export const WORKER_REVISION = '2026-12-22-r3';
 export const DEFAULT_ALLOWED_ORIGINS = [
   'https://krgame00.github.io',
   'http://localhost',
@@ -26,10 +26,23 @@ export function parseAllowedOrigins(raw) {
   return DEFAULT_ALLOWED_ORIGINS;
 }
 export function isOriginAllowed(origin, allowedOrigins = DEFAULT_ALLOWED_ORIGINS) {
-  if (!origin) return false;
+  if (typeof origin !== 'string' || !origin) return false;
+  let parsed = null;
+  let parsedChecked = false;
   for (const entry of allowedOrigins) {
     if (entry === '*' || origin === entry) return true;
-    if ((entry === 'http://localhost' || entry === 'http://127.0.0.1') && origin.startsWith(entry + ':')) return true;
+    if (entry === 'http://localhost' || entry === 'http://127.0.0.1') {
+      if (!parsedChecked) {
+        parsedChecked = true;
+        try {
+          const u = new URL(origin);
+          if (u.origin === origin) parsed = u;
+        } catch (_) {}
+      }
+      if (parsed && parsed.protocol === 'http:' && ('http://' + parsed.hostname) === entry && parsed.port) {
+        return true;
+      }
+    }
   }
   return false;
 }
