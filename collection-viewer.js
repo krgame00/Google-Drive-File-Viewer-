@@ -1081,13 +1081,18 @@
   appApi.monthGroupsOf = monthGroupsOf;
 
   // เรนเดอร์แถวม้วน — mount #homeShelves ใน index.html · พับคลัง = ซ่อน · idempotent (ทับ innerHTML เดิม)
+  // แสดงเฉพาะเดือนที่มี Drive พร้อม (alive > 0) และโชว์เฉพาะรายการที่เปิดได้จริงบนหน้าหลัก
   function renderMonthShelves(){
     var mount=document.getElementById("homeShelves");
     if(!mount) return;
-    var groups = localStorage.getItem("gdv_coll_collapsed")==="1" ? [] : monthGroupsOf(XBEP_COLLECTION).slice(0,6);
+    var groups = localStorage.getItem("gdv_coll_collapsed")==="1"
+      ? []
+      : monthGroupsOf(XBEP_COLLECTION).filter(function(g){ return g.alive > 0; }).slice(0,6);
     if(!groups.length){ mount.hidden=true; mount.innerHTML=""; return; }
     var html="";
     groups.forEach(function(g){
+      var readyItems = g.items.filter(function(c){ return !c.dead; }).slice(0,12);
+      if(!readyItems.length) return;
       html+='<div class="shelf-group">'+
         '<div class="shelf-head">'+
           '<h3 class="shelf-month">'+recoEsc(g.label)+'</h3>'+
@@ -1095,13 +1100,12 @@
           '<button type="button" class="shelf-all" data-shelf-all>ดูทั้งหมด ›</button>'+
         '</div>'+
         '<div class="shelf-row">';
-      g.items.slice(0,12).forEach(function(c){
-        var alive=!c.dead;
-        var folderId = alive && c.kind!=="file" ? appApi.extractId(c.url) : null;
-        html+='<button type="button" class="shelf-card'+(alive?"":" is-dead")+'" data-open="'+recoEsc(c.id)+'">'+
+      readyItems.forEach(function(c){
+        var folderId = c.kind!=="file" ? appApi.extractId(c.url) : null;
+        html+='<button type="button" class="shelf-card" data-open="'+recoEsc(c.id)+'">'+
           '<span class="shelf-cover"><span class="file-thumb collection-cover"'+(folderId?' data-folder-cover="'+recoEsc(folderId)+'"':'')+'>'+appApi.genericIconSvg("folder")+'</span></span>'+
           '<span class="shelf-title">'+recoEsc(String(c.title||""))+'</span>'+
-          '<span class="shelf-meta"><span class="shelf-dot '+(alive?"ok":"dead")+'"></span>'+(alive?"พร้อม":"เสีย")+'<span class="shelf-date">'+recoEsc(c.date||"")+'</span></span>'+
+          '<span class="shelf-meta"><span class="shelf-dot ok"></span>พร้อม<span class="shelf-date">'+recoEsc(c.date||"")+'</span></span>'+
         '</button>';
       });
       html+='</div></div>';
@@ -1118,6 +1122,7 @@
     });
     mount.querySelectorAll("[data-shelf-all]").forEach(function(btn){
       btn.addEventListener("click", function(){
+        if (typeof window.GDVSetActiveView === "function") window.GDVSetActiveView("collections", true);
         var target=document.getElementById("collectionsCard");
         if(target) target.scrollIntoView({ block:"start" }); // instant เท่านั้น — smooth scrollIntoView พังใน IAB (บั๊ก 1569bbf)
       });

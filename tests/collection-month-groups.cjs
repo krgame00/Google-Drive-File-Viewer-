@@ -77,3 +77,73 @@ test('items without a parseable date join no group', () => {
 test('the helper is exposed on the GDVCollectionApi bridge from inside the IIFE', () => {
   assert.match(viewerJs, /appApi\.monthGroupsOf\s*=\s*monthGroupsOf\s*;/, 'export assignment exists in collection-viewer.js');
 });
+
+test('renderMonthShelves hides dead-only months, shows only Drive-alive cards, and switches view on see-all', () => {
+  const mgStart = viewerJs.indexOf('function monthGroupsOf(');
+  const mgEnd = viewerJs.indexOf('\n  }', mgStart);
+  const rmsStart = viewerJs.indexOf('function renderMonthShelves(');
+  const rmsEnd = viewerJs.indexOf('\n  }', rmsStart);
+  assert(mgStart >= 0 && mgEnd > mgStart, 'monthGroupsOf slice found');
+  assert(rmsStart >= 0 && rmsEnd > rmsStart, 'renderMonthShelves slice found');
+
+  const events = [];
+  const seeAllBtn = {
+    handler: null,
+    addEventListener(type, fn) { if (type === 'click') this.handler = fn; },
+  };
+  const mount = {
+    hidden: false,
+    innerHTML: '',
+    querySelectorAll(sel) { return sel === '[data-shelf-all]' ? [seeAllBtn] : []; },
+  };
+  const collectionsCard = {
+    scrollIntoView(opts) { events.push('scroll:' + (opts && opts.block)); },
+  };
+  const ctx = {
+    XBEP_COLLECTION: [
+      { id: 'd1', date: '9.9.69', title: 'Dead Sep', dead: true, kind: 'folder', url: 'https://drive.google.com/drive/folders/d1' },
+      { id: 'a1', date: '1.8.69', title: 'Alive Aug', dead: false, kind: 'folder', url: 'https://drive.google.com/drive/folders/a1' },
+      { id: 'd2', date: '2.8.69', title: 'Dead Aug', dead: true, kind: 'folder', url: 'https://drive.google.com/drive/folders/d2' },
+    ],
+    localStorage: { getItem: () => null },
+    recoEsc: (s) => String(s == null ? '' : s),
+    appApi: {
+      extractId: (u) => (String(u).split('/').pop() || null),
+      genericIconSvg: () => '<svg></svg>',
+      observeFolderCovers() {},
+    },
+    openCollectionItem() {},
+    window: {
+      GDVSetActiveView(view, scroll) { events.push('view:' + view + ':' + scroll); },
+    },
+    document: {
+      getElementById(id) {
+        if (id === 'homeShelves') return mount;
+        if (id === 'collectionsCard') return collectionsCard;
+        return null;
+      },
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(viewerJs.slice(mgStart, mgEnd + 4) + '\n' + viewerJs.slice(rmsStart, rmsEnd + 4), ctx);
+
+  ctx.renderMonthShelves();
+  assert.equal(mount.hidden, false);
+  assert.equal(mount.innerHTML.includes('ส.ค. 69'), true, 'mixed month with alive item is rendered');
+  assert.equal(mount.innerHTML.includes('Alive Aug'), true, 'alive card is rendered');
+  assert.equal(mount.innerHTML.includes('ก.ย. 69'), false, 'dead-only month is hidden');
+  assert.equal(mount.innerHTML.includes('Dead Aug'), false, 'dead card in mixed month is excluded');
+  assert.equal(mount.innerHTML.includes('is-dead'), false, 'no dead styling appears on home shelves');
+  assert.equal(mount.innerHTML.includes('เสีย'), false, 'no dead status label appears on home shelves');
+
+  assert.equal(typeof seeAllBtn.handler, 'function', 'see-all button binds click listener');
+  seeAllBtn.handler();
+  assert.deepEqual(events, ['view:collections:true', 'scroll:start'], 'see-all switches to collections before scrolling');
+
+  ctx.XBEP_COLLECTION = [
+    { id: 'd3', date: '1.7.69', title: 'Only Dead', dead: true, kind: 'folder', url: '' },
+  ];
+  ctx.renderMonthShelves();
+  assert.equal(mount.hidden, true, 'dead-only collection hides home shelves mount');
+  assert.equal(mount.innerHTML, '', 'dead-only collection clears home shelves innerHTML');
+});
