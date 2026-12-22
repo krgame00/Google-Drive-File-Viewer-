@@ -2,57 +2,57 @@
 
 
 
-    /* ===== Hallmark Pro-App — Neutral Charcoal & Cobalt Blue ===== */
+    /* ===== Linear Studio Pro-App — Slate Zinc & Electric Cobalt ===== */
 
         :root {
 
           color-scheme: dark;
 
-          --bg: #0d0e11;
+          --bg: #0b0c0f;
 
-          --bg-elevated: #14161a;
+          --bg-elevated: #13161d;
 
-          --rail-w: 196px;
+          --rail-w: 212px;
 
-          --rail-bg: #111317;
+          --rail-bg: #0e1015;
 
           /* แถบแท็บล่างมือถือ (phase 4) — --tabs-h ความสูงตัวแถบ, --tabs-chrome รวม safe area สำหรับยกเนื้อหา/แถบอื่น */
           --tabs-h: 58px;
-          --tabs-bg: #14161a;
+          --tabs-bg: #11141b;
           --tabs-chrome: calc(var(--tabs-h) + env(safe-area-inset-bottom, 0px));
 
-          --card: rgba(255,255,255,0.03);
+          --card: #13161d;
 
-          --card-hover: rgba(255,255,255,0.06);
+          --card-hover: #191d27;
 
-          --text: #f4f5f7;
+          --text: #eef0f6;
 
           --text-strong: #ffffff;
 
-          --muted: #9ca3af;
+          --muted: #8b93a7;
 
-          --muted-soft: #878e9b;
+          --muted-soft: #80899d;
 
           --accent: #2563eb;
 
           --accent-hover: #1d4ed8;
           --accent-text: #60a5fa;
           --surface-subtle: rgba(255,255,255,0.03);
-          --surface-subtle-hover: rgba(255,255,255,0.06);
-          --border-hover: rgba(255,255,255,0.18);
-          --badge-evt-bg: rgba(37,99,235,0.16);
-          --badge-evt-border: rgba(59,130,246,0.34);
+          --surface-subtle-hover: rgba(255,255,255,0.07);
+          --border-hover: rgba(147,197,253,0.26);
+          --badge-evt-bg: rgba(59,130,246,0.16);
+          --badge-evt-border: rgba(59,130,246,0.36);
           --badge-evt-text: #93c5fd;
-          --badge-squirt-bg: rgba(56,189,248,0.14);
-          --badge-squirt-border: rgba(56,189,248,0.28);
-          --badge-squirt-text: #38bdf8;
+          --badge-squirt-bg: rgba(168,85,247,0.16);
+          --badge-squirt-border: rgba(168,85,247,0.34);
+          --badge-squirt-text: #d8b4fe;
           --badge-warn-bg: rgba(245,158,11,0.12);
-          --badge-warn-border: rgba(245,158,11,0.3);
+          --badge-warn-border: rgba(245,158,11,0.32);
           --badge-warn-text: #fbbf24;
 
-          --accent-soft: rgba(37,99,235,0.14);
+          --accent-soft: rgba(59,130,246,0.15);
 
-          --accent-glow: rgba(37,99,235,0.28);
+          --accent-glow: rgba(59,130,246,0.28);
 
           --danger: #f87171;
 
@@ -62,31 +62,31 @@
 
           --success: #10b981;
 
-          --success-bg: rgba(52, 211, 153, 0.1);
+          --success-bg: rgba(16, 185, 129, 0.12);
 
-          --success-border: rgba(52, 211, 153, 0.25);
+          --success-border: rgba(16, 185, 129, 0.28);
 
           --border: rgba(255,255,255,0.09);
 
           --border-soft: rgba(255,255,255,0.06);
 
-          --thumb-bg: #191a1b;
+          --thumb-bg: #161922;
 
-          --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+          --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
 
-          --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
+          --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.48);
 
-          --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.6);
+          --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.58);
 
           --shadow-glow: 0 12px 32px rgba(0, 0, 0, 0.55);
 
-          --radius: 8px;
+          --radius: 9px;
 
           --radius-sm: 6px;
 
           --radius-lg: 12px;
 
-          --transition: 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+          --transition: 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 
         }
 
@@ -196,13 +196,15 @@
 
       -moz-osx-font-smoothing: grayscale;
 
-      /* Hallmark: flat neutral surface without AI radial-glow tint */
+      background-image: radial-gradient(ellipse 72% 38% at 50% -14%, rgba(59, 130, 246, 0.13), transparent 65%);
+
+      background-repeat: no-repeat;
 
     }
 
+    html[data-theme="light"] body { background-image: none; }
 
-
-    .wrap { max-width: 960px; margin: 0 auto; }
+    .wrap { max-width: 1120px; margin: 0 auto; }
 
 
 
@@ -245,13 +247,13 @@
 
       display: flex; align-items: center; gap: 10px; width: 100%;
 
-      padding: 9px 12px; border: 0; border-radius: 9px;
+      padding: 8px 11px; border: 1px solid transparent; border-radius: var(--radius-sm);
 
       background: none; color: var(--muted);
 
-      font: inherit; font-size: .84rem; text-align: left; cursor: pointer;
+      font: inherit; font-size: .84rem; font-weight: 500; text-align: left; cursor: pointer;
 
-      transition: background var(--transition), color var(--transition);
+      transition: background var(--transition), color var(--transition), border-color var(--transition);
 
     }
 
@@ -259,7 +261,9 @@
 
     .rail-btn:hover { background: var(--surface-subtle-hover); color: var(--text-strong); }
 
-    .rail-btn.on { background: var(--accent-hover); color: #fff; }
+    .rail-btn.on { background: var(--accent-soft); color: var(--text-strong); border-color: var(--badge-evt-border); box-shadow: inset 2px 0 0 var(--accent); font-weight: 600; }
+
+    .rail-btn.on .rail-ic { color: var(--accent-text); }
 
     .rail-foot {
 
@@ -315,25 +319,25 @@
 
     .top-search {
 
-      flex: 1 1 160px; min-width: 150px; max-width: 560px;
+      flex: 1 1 200px; min-width: 160px; max-width: 600px;
 
       display: flex; align-items: center; gap: 8px;
 
       background: var(--bg-elevated);
 
-      border: 1.5px solid var(--border);
+      border: 1px solid var(--border);
 
-      border-radius: 999px;
+      border-radius: var(--radius);
 
-      padding: 8px 14px;
+      padding: 7px 12px;
 
       color: var(--muted);
 
-      transition: border-color var(--transition);
+      transition: border-color var(--transition), box-shadow var(--transition);
 
     }
 
-    .top-search:focus-within { border-color: var(--accent); }
+    .top-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
     .top-search svg { flex: 0 0 auto; opacity: 0.7; }
 
@@ -371,13 +375,13 @@
 
       box-shadow: var(--shadow-sm);
 
-      padding: 20px;
+      padding: 16px 18px;
 
       border: 1px solid var(--border);
 
-      margin-bottom: 16px;
+      margin-bottom: 14px;
 
-      transition: box-shadow var(--transition), border-color var(--transition);
+      transition: box-shadow var(--transition), border-color var(--transition), background var(--transition);
 
     }
 

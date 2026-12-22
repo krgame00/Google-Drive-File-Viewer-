@@ -247,17 +247,27 @@ test('nav-shell.js switches views, tracks #/f/ hash navigation, and binds / shor
   };
   const railBtns = { home: makeBtn('home'), collections: makeBtn('collections'), browser: makeBtn('browser') };
   const tabBtns = { home: makeBtn('home'), collections: makeBtn('collections'), browser: makeBtn('browser') };
-  const listeners = { doc: {}, win: {} };
+  const listeners = { doc: {}, win: {}, topSearch: {}, collSearch: {} };
   const scrolls = [];
   let searchFocused = 0;
   let searchSelected = 0;
   let activeViewAttr = '';
+  let collInputDispatches = 0;
+  let openClicks = 0;
   const topSearch = {
     value: '',
-    addEventListener() {},
+    addEventListener(ev, fn) { listeners.topSearch[ev] = fn; },
     focus() { searchFocused++; },
     select() { searchSelected++; }
   };
+  const collSearch = {
+    value: '',
+    addEventListener(ev, fn) { listeners.collSearch[ev] = fn; },
+    dispatchEvent(ev) { if (ev && ev.type === 'input') collInputDispatches++; }
+  };
+  const driveLink = { value: '' };
+  const openBtn = { click() { openClicks++; } };
+  const collectionsCard = { scrollIntoView() {} };
   const shell = { setAttribute(k, v) { if (k === 'data-active-view') activeViewAttr = v; } };
   const rail = {
     querySelector(sel) {
@@ -274,7 +284,7 @@ test('nav-shell.js switches views, tracks #/f/ hash navigation, and binds / shor
     addEventListener() {}
   };
   const fontLink = { rel: 'preload' };
-  const els = { pageRail: rail, mobileTabs: tabs, pageShell: shell, topSearch, googleFontsPreload: fontLink };
+  const els = { pageRail: rail, mobileTabs: tabs, pageShell: shell, topSearch, collSearch, driveLink, openBtn, collectionsCard, googleFontsPreload: fontLink };
   const win = {
     addEventListener(ev, fn) { listeners.win[ev] = fn; },
     scrollTo(x, y) { scrolls.push([x, y]); }
@@ -284,7 +294,7 @@ test('nav-shell.js switches views, tracks #/f/ hash navigation, and binds / shor
     getElementById(id) { return els[id] || null; },
     addEventListener(ev, fn) { listeners.doc[ev] = fn; }
   };
-  const ctx = { window: win, document: doc, location: loc, Event: function (t) { this.type = t; } };
+  const ctx = { window: win, document: doc, location: loc, URL, Event: function (t) { this.type = t; } };
   vm.createContext(ctx);
   vm.runInContext(code, ctx);
 
@@ -308,6 +318,46 @@ test('nav-shell.js switches views, tracks #/f/ hash navigation, and binds / shor
   assert.equal(prevented, true);
   assert.equal(searchFocused, 1);
   assert.equal(searchSelected, 1);
+
+  let slashInInputPrevented = false;
+  listeners.doc.keydown({ key: '/', target: { tagName: 'INPUT' }, preventDefault() { slashInInputPrevented = true; } });
+  assert.equal(slashInInputPrevented, false, '/ must not hijack typing inside an input');
+  assert.equal(searchFocused, 1);
+
+  let cmdKPrevented = false;
+  listeners.doc.keydown({ key: 'k', ctrlKey: true, target: { tagName: 'INPUT' }, preventDefault() { cmdKPrevented = true; } });
+  assert.equal(cmdKPrevented, true, 'Ctrl+K focuses topSearch even from inside an input');
+  assert.equal(searchFocused, 2);
+  assert.equal(searchSelected, 2);
+
+  // Regular search keyword still mirrors to #collSearch
+  topSearch.value = 'test';
+  listeners.topSearch.input();
+  assert.equal(collSearch.value, 'test');
+  assert.equal(collInputDispatches, 1);
+
+  // Pasting a Google Drive URL must not mirror into #collSearch, and Enter routes to #driveLink + #openBtn
+  collSearch.value = '';
+  collInputDispatches = 0;
+  const driveUrl = 'https://drive.google.com/drive/folders/folder123';
+  topSearch.value = driveUrl;
+  listeners.topSearch.input();
+  assert.equal(collSearch.value, '', 'Drive URL must not pollute #collSearch');
+  assert.equal(collInputDispatches, 0);
+
+  let enterPrevented = false;
+  listeners.topSearch.keydown({ key: 'Enter', preventDefault() { enterPrevented = true; } });
+  assert.equal(enterPrevented, true);
+  assert.equal(driveLink.value, driveUrl);
+  assert.equal(topSearch.value, '', 'topSearch clears after forwarding Drive URL');
+  assert.equal(activeViewAttr, 'browser');
+  assert.equal(openClicks, 1);
+
+  // Spoofed URL containing drive.google.com in path must stay in collections search
+  topSearch.value = 'https://evil.example/drive.google.com/folders/x';
+  listeners.topSearch.keydown({ key: 'Enter', preventDefault() {} });
+  assert.equal(openClicks, 1, 'spoofed URL must not trigger #openBtn');
+  assert.equal(activeViewAttr, 'collections');
 });
 
 test('styles.css mobile <=560px prevents #collSort collapse, .coll-row2 clipping, and video .chrome-top overflow', () => {

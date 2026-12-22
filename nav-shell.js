@@ -37,11 +37,13 @@
   var topSearch = document.getElementById("topSearch");
   var collSearch = document.getElementById("collSearch");
 
-  // คีย์ลัด "/" โฟกัสช่องค้นหาบนแถบบน (ตามโปรโตไทป์ A) — ไม่แทรก / เข้าระหว่างพิมพ์ในช่องอื่น
+  // คีย์ลัด "/" หรือ Ctrl/Cmd+K โฟกัสช่องค้นหาบนแถบบน — ไม่แทรก / เข้าระหว่างพิมพ์ในช่องอื่น
   document.addEventListener("keydown", function (ev) {
-    if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    var isCmdK = (ev.ctrlKey || ev.metaKey) && !ev.altKey && (ev.key === "k" || ev.key === "K");
+    var isSlash = ev.key === "/" && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+    if (!isCmdK && !isSlash) return;
     var t = ev.target;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    if (isSlash && t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     var box = document.getElementById("topSearch");
     if (box) { ev.preventDefault(); box.focus(); box.select(); }
   });
@@ -62,11 +64,22 @@
     setActiveView(name, true);
   }
 
+  function isGoogleDriveLink(raw) {
+    try {
+      var parsed = new URL(String(raw || "").trim());
+      return (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+        (parsed.hostname === "drive.google.com" || parsed.hostname === "docs.google.com");
+    } catch (_) {
+      return false;
+    }
+  }
+
   if (topSearch && collSearch) {
     var syncTopFromColl = function () {
       if (topSearch.value !== collSearch.value) topSearch.value = collSearch.value;
     };
     topSearch.addEventListener("input", function () {
+      if (isGoogleDriveLink(topSearch.value)) return;
       if (collSearch.value === topSearch.value) return;
       collSearch.value = topSearch.value;
       collSearch.dispatchEvent(new Event("input", { bubbles: true }));
@@ -82,8 +95,25 @@
   if (topSearch) {
     topSearch.addEventListener("keydown", function (ev) {
       if (ev.key !== "Enter") return;
-      // Instant scroll only (บั๊ก 1569bbf): smooth scrollIntoView เงียบหายบน IAB
       ev.preventDefault();
+      var rawVal = (topSearch.value || "").trim();
+      // Unified Command Bar (Linear Studio): ถ้าวางลิงก์ Google Drive ในช่องบน ให้ส่งต่อไปเปิดในสำรวจไดรฟ์ทันที
+      if (isGoogleDriveLink(rawVal)) {
+        var driveInput = document.getElementById("driveLink");
+        var openBtn = document.getElementById("openBtn");
+        if (driveInput) {
+          driveInput.value = rawVal;
+          topSearch.value = "";
+          if (collSearch && collSearch.value && (collSearch.value === rawVal || rawVal.indexOf(collSearch.value.trim()) === 0)) {
+            collSearch.value = "";
+            collSearch.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          setActiveView("browser", true);
+          if (openBtn) openBtn.click();
+          return;
+        }
+      }
+      // Instant scroll only (บั๊ก 1569bbf): smooth scrollIntoView เงียบหายบน IAB
       setActiveView("collections", true);
       var card = document.getElementById("collectionsCard");
       if (card) card.scrollIntoView({ block: "start" });
