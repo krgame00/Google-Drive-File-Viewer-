@@ -2042,6 +2042,7 @@
         const doc = app.document || document;
         const hist = app.history || (typeof history !== "undefined" ? history : null);
         const loc = app.location || (typeof location !== "undefined" ? location : null);
+        const win = app.window || (typeof window !== "undefined" ? window : null);
         saveFolderPosition();
         app.displayedFolderId = null;
         if ('visibleFiles' in app) app.visibleFiles = null;
@@ -2063,8 +2064,9 @@
         doc.body.classList.remove("has-mobile-bar");
         if (app.mbSearch) app.mbSearch.disabled = true;
         if (fromHistory !== true && hist && hist.pushState && loc) { try { hist.pushState(null, "", loc.pathname + loc.search); } catch(_) {} }
+        if (fromHistory !== true && win && typeof win.GDVSetActiveView === "function") win.GDVSetActiveView("collections", true);
         const collCard = doc.getElementById("collectionsCard");
-        if (collCard) collCard.scrollIntoView({ behavior: "smooth", block: "start" });
+        if (collCard) collCard.scrollIntoView({ block: "start" });
       }
 
       function currentHashId() {

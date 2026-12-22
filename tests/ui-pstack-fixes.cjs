@@ -214,7 +214,7 @@ test('manifest.webmanifest and index.html PWA tags ship valid PNG icons, GitHub 
   assert.equal(html.includes('content="black-translucent"'), false, 'avoid black-translucent overlap without body safe-area-inset-top');
   assert.match(html, /src="app-core\.js\?v=20261222-r2"/);
   assert.match(html, /src="video-library\.js\?v=20261222-r2"/);
-  assert.match(html, /src="drive-explorer\.js\?v=20261222-r2"/);
+  assert.match(html, /src="drive-explorer\.js\?v=20261222-r3"/);
   assert.match(html, /src="media-lightbox\.js\?v=20261222-r1"/);
   assert.match(html, /src="collections-(?:data|alive)\.js\?v=\d{8}-r\d+"/);
 });
@@ -306,4 +306,22 @@ test('nav-shell.js switches views, tracks #/f/ hash navigation, and binds / shor
   assert.equal(prevented, true);
   assert.equal(searchFocused, 1);
   assert.equal(searchSelected, 1);
+});
+
+test('styles.css mobile <=560px prevents #collSort collapse, .coll-row2 clipping, and video .chrome-top overflow', () => {
+  const css = fs.readFileSync(path.join(rootDir, 'styles.css'), 'utf8');
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  assert.match(html, /<label class="coll-sort"><span class="coll-sort-label">เรียงตาม<\/span> <select id="collSort" aria-label="เรียงตาม">/);
+  const collMobile = css.match(/@media \(max-width: 560px\)\s*\{\s*\.coll-toolbar\s*\{[\s\S]*?\n    \}/);
+  assert.ok(collMobile, 'mobile collection toolbar media block must exist');
+  assert.equal(/\.coll-sort\s*\{[^}]*font-size:\s*0/.test(collMobile[0]), false, '.coll-sort must not set font-size:0 that leaks into #collSort');
+  assert.match(collMobile[0], /\.coll-sort-label\s*\{[^}]*clip:rect\(0,0,0,0\)/);
+  assert.match(collMobile[0], /#collSort\s*\{[^}]*font-size:12\.5px;/);
+  assert.match(collMobile[0], /\.coll-row2\s*\{[^}]*flex-wrap:wrap;[^}]*overflow:visible;/);
+  const chromeMobile = css.match(/@media \(max-width: 560px\)\s*\{\s*\.video-modal:not\(\.minimized\) \.video-box \.chrome-top\s*\{[\s\S]*?\n\}/);
+  assert.ok(chromeMobile, 'mobile video chrome media block must exist');
+  assert.match(chromeMobile[0], /flex-wrap:\s*wrap;/);
+  assert.match(chromeMobile[0], /\.chrome-btn\s*\{[^}]*width:\s*31px;/s);
+  assert.match(chromeMobile[0], /\.chrome-top \.media-nav\s*\{[^}]*width:\s*28px;/s);
+  assert.match(chromeMobile[0], /\.vid-speed-btn\s*\{[^}]*margin-left:\s*auto;/s);
 });

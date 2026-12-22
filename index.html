@@ -40,7 +40,7 @@
 
 
 
-  <link rel="stylesheet" href="styles.css?v=20261222-r1" />
+  <link rel="stylesheet" href="styles.css?v=20261222-r2" />
 
 </head>
 
@@ -335,7 +335,7 @@
       </div>
       <div class="coll-toolbar" id="collToolbar">
         <div class="coll-search-box"><input type="text" id="collSearch" aria-label="ค้นหาคลังตามวันที่หรือชื่อ" placeholder="ค้นหาวันที่หรือชื่อ…" /><button type="button" id="collSearchClear" title="ล้าง" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--muted);cursor:pointer;display:none">×</button></div>
-        <label class="coll-sort">เรียงตาม <select id="collSort"><option value="newest">ใหม่สุด</option><option value="oldest">เก่าสุด</option><option value="name">ชื่อ</option><option value="quality">คุณภาพสูงสุด</option></select></label>
+        <label class="coll-sort"><span class="coll-sort-label">เรียงตาม</span> <select id="collSort" aria-label="เรียงตาม"><option value="newest">ใหม่สุด</option><option value="oldest">เก่าสุด</option><option value="name">ชื่อ</option><option value="quality">คุณภาพสูงสุด</option></select></label>
         <span class="coll-slot" data-slot="collSoloSquirt"><label class="coll-pill"><input type="checkbox" id="collSoloSquirt" aria-label="กรองเฉพาะคลิปน้ำพุ่ง"> 💦 เฉพาะน้ำพุ่ง</label></span>
         <span class="coll-slot" data-slot="collTagSync"><button type="button" class="btn-ghost btn-sm" id="collTagSync" title="ซิงก์แท็กน้ำพุ่งกับ Drive" aria-label="ซิงก์แท็กน้ำพุ่งกับ Google Drive">☁️ ซิงก์</button></span>
         <span class="coll-slot" data-slot="collTagSyncStatus"><span id="collTagSyncStatus" style="font-size:.75rem;color:var(--muted)"></span></span>
@@ -722,7 +722,7 @@
   <script src="video-library.js?v=20261222-r2" defer></script>
   <script src="video-preview-layout.js?v=20261205-r3" defer></script>
   <script src="video-player.js?v=20261222-r2" defer></script>
-  <script src="drive-explorer.js?v=20261222-r2" defer></script>
+  <script src="drive-explorer.js?v=20261222-r3" defer></script>
   <script src="media-lightbox.js?v=20261222-r1" defer></script>
   <script src="collections-alive.js?v=20261222-r1" defer></script>
   <script src="collection-viewer.js?v=20261222-r1" defer></script>

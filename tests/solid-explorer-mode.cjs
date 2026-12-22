@@ -881,12 +881,17 @@ test('[Important #5, #6 & Minor #8, #10] Progressive chunking (125 items): singl
   assert.equal(hRecent.els.sortLabel.textContent, 'ล่าสุด', '__RECENT__ shows recency sort label');
   assert.equal(hRecent.els.filesGrid.children[0].dataset.id, 'r1', '__RECENT__ preserves API recency order instead of overwriting with name sort');
 
-  // goHome() clears active shortcut pill and disconnects observer
+  // goHome() clears active shortcut pill, disconnects observer, and switches view to collections
+  const viewCalls = [];
+  hRecent.bridge.window.GDVSetActiveView = (view, scroll) => { viewCalls.push([view, scroll]); };
   hRecent.shortcutBtns[2].classList.add('active');
   assert.equal(hRecent.shortcutBtns[2].classList.contains('active'), true);
   hRecent.explorer.goHome();
   assert.equal(hRecent.shortcutBtns[2].classList.contains('active'), false, 'goHome() clears active shortcut pill');
   assert.equal(hRecent.bridge.visibleFiles, null, 'goHome() clears visibleFiles');
+  assert.deepEqual(viewCalls, [['collections', true]], 'goHome() switches active view back to collections');
+  hRecent.explorer.goHome(true);
+  assert.deepEqual(viewCalls, [['collections', true]], 'goHome(true) lets history handler decide view without forcing collections');
 });
 
 test('[Important #7] Virtual roots guard breadcrumb favorite, #folderZipInfo, renderApiError, and folderRecovery URLs', () => {
