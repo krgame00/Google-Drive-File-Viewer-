@@ -377,3 +377,15 @@ test('styles.css mobile <=560px prevents #collSort collapse, .coll-row2 clipping
   assert.match(chromeMobile[0], /\.chrome-top \.media-nav\s*\{[^}]*width:\s*28px;/s);
   assert.match(chromeMobile[0], /\.vid-speed-btn\s*\{[^}]*margin-left:\s*auto;/s);
 });
+
+test('styles.css Portrait Theater Mode is desktop-scoped, wraps controls, and fits short viewports', () => {
+  const css = fs.readFileSync(path.join(rootDir, 'styles.css'), 'utf8');
+  const portraitBlock = css.match(/@media \(min-width: 681px\)\s*\{\s*\.video-modal:not\(\.minimized\) \.video-box:not\(:fullscreen\):not\(\.pseudo-fullscreen\):has\(\.ratio\[data-orientation="portrait"\]\)[\s\S]*?\n    \}/);
+  assert.ok(portraitBlock, 'Portrait Theater Mode must be scoped inside @media (min-width: 681px)');
+  assert.match(portraitBlock[0], /max-width:\s*clamp\(480px,\s*44vw,\s*560px\);/);
+  assert.match(portraitBlock[0], /\.chrome-top\s*\{[^}]*flex-wrap:\s*wrap;/s);
+  const allHasPortrait = css.match(/\.video-box:not\(:fullscreen\):not\(\.pseudo-fullscreen\):has\(\.ratio\[data-orientation="portrait"\]\)/g) || [];
+  const scopedHasPortrait = portraitBlock[0].match(/\.video-box:not\(:fullscreen\):not\(\.pseudo-fullscreen\):has\(\.ratio\[data-orientation="portrait"\]\)/g) || [];
+  assert.equal(allHasPortrait.length, scopedHasPortrait.length, 'no unscoped Portrait Theater rule may override mobile <=560px');
+  assert.match(css, /\.video-box \.ratio\[data-orientation="portrait"\]\s*\{[^}]*max-height:\s*min\(calc\(94dvh - 124px\),\s*820px\);/s);
+});
