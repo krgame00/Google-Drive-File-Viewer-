@@ -489,6 +489,18 @@ test('telemetry GET fails closed without token, rejects query tokens, and POST e
     headers: {'X-GDV-Telemetry-Token': 'secret-admin-tok'},
   }), adminEnv);
   assert.equal(headerTokGet.status, 200);
+  assert.equal(headerTokGet.headers.get('X-Content-Type-Options'), 'nosniff');
+
+  const htmlTokGet = await app.fetch(new Request('https://worker.test/telemetry?format=html', {
+    headers: {'X-GDV-Telemetry-Token': 'secret-admin-tok'},
+  }), adminEnv);
+  assert.equal(htmlTokGet.status, 200);
+  assert.equal(htmlTokGet.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(htmlTokGet.headers.get('X-Frame-Options'), 'DENY');
+  assert.equal(htmlTokGet.headers.get('Cross-Origin-Resource-Policy'), 'same-origin');
+  const htmlCsp = htmlTokGet.headers.get('Content-Security-Policy') || '';
+  assert.match(htmlCsp, /default-src 'none'/);
+  assert.match(htmlCsp, /frame-ancestors 'none'/);
 
   const noOriginPost = await app.fetch(new Request('https://worker.test/telemetry', {
     method: 'POST',

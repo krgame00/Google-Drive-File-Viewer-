@@ -1,5 +1,5 @@
 // Public files only. Never forward an account token or Google cookies.
-export const WORKER_REVISION = '2026-12-22-r3';
+export const WORKER_REVISION = '2026-12-22-r4';
 export const DEFAULT_ALLOWED_ORIGINS = [
   'https://krgame00.github.io',
   'http://localhost',
@@ -555,10 +555,18 @@ async function handleTelemetry(request, env, state) {
       const html = '<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>GDV Video Telemetry</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:system-ui,-apple-system,sans-serif;margin:24px;background:#1a1b26;color:#c0caf5}h1{font-size:18px;color:#7aa2f7}table{width:100%;border-collapse:collapse;font-size:13px;margin-top:16px}th,td{padding:8px 12px;border:1px solid #414868;text-align:left}th{background:#24283b;color:#bb9af7}tr:hover{background:#24283b}code{background:#24283b;padding:2px 6px;border-radius:4px;color:#7dcfff}</style></head><body><h1>GDV Video Telemetry — รายงานข้อผิดพลาด (' + state.recentTelemetry.length + '/' + MAX_TELEMETRY + ')</h1>' + (state.recentTelemetry.length ? '<table><thead><tr><th>#</th><th>เวลาบันทึก</th><th>File ID</th><th>ชื่อไฟล์</th><th>ข้อผิดพลาด</th><th>สภาพแวดล้อม</th></tr></thead><tbody>' + rows + '</tbody></table>' : '<p style="color:#565f89;margin-top:16px">ยังไม่มีรายงานข้อผิดพลาด</p>') + '</body></html>';
       return new Response(html, {
         status: 200,
-        headers: {...BASE_CORS, 'Referrer-Policy': 'no-referrer', 'Content-Type': 'text/html; charset=utf-8'}
+        headers: {
+          ...BASE_CORS,
+          'Cross-Origin-Resource-Policy': 'same-origin',
+          'Referrer-Policy': 'no-referrer',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+          'Content-Type': 'text/html; charset=utf-8'
+        }
       });
     }
-    return privateJson(200, {ok: true, total: state.recentTelemetry.length, reports: state.recentTelemetry}, {'Referrer-Policy': 'no-referrer'});
+    return privateJson(200, {ok: true, total: state.recentTelemetry.length, reports: state.recentTelemetry}, {'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'});
   }
   return privateJsonError(405, 'methodNotAllowed');
 }
