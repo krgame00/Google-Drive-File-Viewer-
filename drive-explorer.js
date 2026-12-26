@@ -699,6 +699,8 @@
           remove.onclick = (e) => {
             e.stopPropagation();
             app.lsSet("gdv_favorites", JSON.stringify(loadFavoriteFolders().filter(x => x.id !== item.id)));
+            if (typeof app.recordPersonalDeletion === "function") app.recordPersonalDeletion("favorites", item.id);
+            if (typeof app.schedulePersonalSyncPush === "function") app.schedulePersonalSyncPush();
             renderFavoriteFolders();
             renderBreadcrumb();
           };
@@ -1129,9 +1131,13 @@
           const item = coll.find(x => x.id === activeId);
           if (item) {
             const alts = [];
-            if (item.mega_url && !item.mega_dead) alts.push('<a class="btn-ghost btn-mega" href="' + item.mega_url + '" target="_blank" rel="noopener" style="padding:6px 12px;font-size:0.82rem;text-decoration:none;">เปิด MEGA ↗</a>');
-            if (item.od_url) alts.push('<a class="btn-ghost btn-od" href="' + item.od_url + '" target="_blank" rel="noopener" style="padding:6px 12px;font-size:0.82rem;text-decoration:none;">เปิด OneDrive ↗</a>');
-            if (item.mf_url) alts.push('<a class="btn-ghost btn-mf" href="' + item.mf_url + '" target="_blank" rel="noopener" style="padding:6px 12px;font-size:0.82rem;text-decoration:none;">เปิด MediaFire ↗</a>');
+            const safeMirrorUrl = u => (/^https?:\/\//i.test(String(u || "").trim()) ? app.escapeAttr(String(u).trim()) : "");
+            const megaHref = (item.mega_url && !item.mega_dead) ? safeMirrorUrl(item.mega_url) : "";
+            const odHref = item.od_url ? safeMirrorUrl(item.od_url) : "";
+            const mfHref = item.mf_url ? safeMirrorUrl(item.mf_url) : "";
+            if (megaHref) alts.push('<a class="btn-ghost btn-mega" href="' + megaHref + '" target="_blank" rel="noopener" style="padding:6px 12px;font-size:0.82rem;text-decoration:none;">เปิด MEGA ↗</a>');
+            if (odHref) alts.push('<a class="btn-ghost btn-od" href="' + odHref + '" target="_blank" rel="noopener" style="padding:6px 12px;font-size:0.82rem;text-decoration:none;">เปิด OneDrive ↗</a>');
+            if (mfHref) alts.push('<a class="btn-ghost btn-mf" href="' + mfHref + '" target="_blank" rel="noopener" style="padding:6px 12px;font-size:0.82rem;text-decoration:none;">เปิด MediaFire ↗</a>');
             if (alts.length) {
               altLinksHtml = '<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border-soft);display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;"><span style="font-size:0.78rem;color:var(--muted);">มีลิงก์สำรอง:</span> ' + alts.join(" ") + '</div>';
             }
@@ -1859,6 +1865,9 @@
         if (typeof id === "string" && id.indexOf("__SEARCH__:") === 0) {
           return "__SEARCH__:" + encodeURIComponent(id.slice("__SEARCH__:".length));
         }
+        if (typeof id === "string" && id.indexOf("__SHARED_DRIVE__:") === 0) {
+          return "__SHARED_DRIVE__:" + encodeURIComponent(id.slice("__SHARED_DRIVE__:".length));
+        }
         return id;
       }
 
@@ -2007,8 +2016,14 @@
           favorite.setAttribute("aria-pressed", String(isFavorite));
           favorite.onclick = () => {
             const items = loadFavoriteFolders().filter(x => x.id !== current.id);
-            if (!isFavorite) items.unshift({ id: current.id, name: current.name || "Drive" });
+            if (!isFavorite) {
+              items.unshift({ id: current.id, name: current.name || "Drive" });
+              if (typeof app.clearPersonalDeletion === "function") app.clearPersonalDeletion("favorites", current.id);
+            } else {
+              if (typeof app.recordPersonalDeletion === "function") app.recordPersonalDeletion("favorites", current.id);
+            }
             app.lsSet("gdv_favorites", JSON.stringify(items));
+            if (typeof app.schedulePersonalSyncPush === "function") app.schedulePersonalSyncPush();
             renderFavoriteFolders();
             renderBreadcrumb();
           };
@@ -2094,6 +2109,18 @@
           try { decoded = decodeURIComponent(rawSearch); } catch (_) { decoded = rawSearch; }
           decoded = decoded.trim();
           return decoded ? "__SEARCH__:" + decoded : null;
+        }
+        let rawShared = null;
+        if (h.indexOf("#/f/__SHARED_DRIVE__:") === 0) {
+          rawShared = h.slice("#/f/__SHARED_DRIVE__:".length);
+        } else if (h.indexOf("#/f/__SHARED_DRIVE__%3A") === 0 || h.indexOf("#/f/__SHARED_DRIVE__%3a") === 0) {
+          rawShared = h.slice("#/f/__SHARED_DRIVE__%3A".length);
+        }
+        if (rawShared !== null) {
+          let decodedSd;
+          try { decodedSd = decodeURIComponent(rawShared); } catch (_) { decodedSd = rawShared; }
+          const sdMatch = decodedSd.trim().match(/^([a-zA-Z0-9_-]+)/);
+          return sdMatch ? "__SHARED_DRIVE__:" + sdMatch[1] : null;
         }
         const m = h.match(/^#\/f\/([a-zA-Z0-9_-]+)/);
         return m ? m[1] : null;

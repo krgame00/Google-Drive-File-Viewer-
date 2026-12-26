@@ -261,7 +261,7 @@
 
     .rail-btn:hover { background: var(--surface-subtle-hover); color: var(--text-strong); }
 
-    .rail-btn.on { background: var(--accent-soft); color: var(--text-strong); border-color: var(--badge-evt-border); box-shadow: inset 2px 0 0 var(--accent); font-weight: 600; }
+    .rail-btn.on { background: var(--accent-soft); color: var(--text-strong); border-color: var(--badge-evt-border); font-weight: 600; }
 
     .rail-btn.on .rail-ic { color: var(--accent-text); }
 
@@ -271,7 +271,7 @@
 
       border-top: 1px solid var(--border-soft);
 
-      font-size: .68rem; color: var(--muted-soft);
+      font-size: 11px; color: var(--muted-soft);
 
     }
 
@@ -1358,9 +1358,9 @@
 
     .menu-panel::-webkit-scrollbar-track { background: transparent; }
 
-    .menu-panel h5 {
+    .menu-panel h4 {
 
-      font-size: 10px; color: #8a8f98; font-weight: 600; letter-spacing: 0.4px;
+      font-size: 11px; color: #8a8f98; font-weight: 600; letter-spacing: 0.4px;
 
       padding: 6px 8px 4px; margin: 0; text-transform: uppercase;
 
@@ -1716,7 +1716,6 @@
     .resume-progress-bar {
       height: 100%;
       background: linear-gradient(90deg, #ef4444, #f87171);
-      box-shadow: 0 0 8px rgba(239,68,68,0.85);
       border-radius: 0 2px 2px 0;
     }
     .resume-info {
@@ -1859,9 +1858,9 @@
       position: absolute;
       top: -3px;
       right: -3px;
-      background: #ef4444;
+      background: #dc2626;
       color: #fff;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 700;
       border-radius: 999px;
       min-width: 17px;
@@ -1871,7 +1870,7 @@
       align-items: center;
       justify-content: center;
       line-height: 1;
-      box-shadow: 0 0 8px rgba(239, 68, 68, 0.8);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
       border: 1.5px solid var(--bg);
     }
     .drawer-backdrop {
@@ -2708,7 +2707,7 @@
       max-width: calc(100vw - 32px);
       max-height: 80vh;
       border-radius: 12px;
-      box-shadow: 0 12px 36px rgba(0,0,0,0.85), 0 0 0 1px rgba(255,255,255,0.18), 0 0 20px var(--accent-glow);
+      box-shadow: 0 12px 36px rgba(0,0,0,0.85), 0 0 0 1px rgba(255,255,255,0.18);
       cursor: pointer;
       transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease;
       animation: slideUpCorner 0.25s cubic-bezier(0.16, 1, 0.3, 1);
@@ -2719,7 +2718,7 @@
     }
     .video-modal.minimized .video-box:hover {
       transform: translateY(-2px);
-      box-shadow: 0 16px 42px rgba(0,0,0,0.95), 0 0 0 1px rgba(255,255,255,0.28), 0 0 26px var(--accent-glow);
+      box-shadow: 0 16px 42px rgba(0,0,0,0.95), 0 0 0 1px rgba(255,255,255,0.28);
     }
     .video-modal.minimized .media-nav,
     .video-modal.minimized #vidFullscreen,
@@ -3019,7 +3018,7 @@ html[data-theme="light"] .mega-badge, html[data-theme="light"] .od-badge, html[d
   font-size: 34px; color: var(--muted-soft);
 }
 .cw-hero-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(0, 0, 0, 0.45); }
-.cw-hero-progress-bar { height: 100%; background: var(--accent); box-shadow: 0 0 8px var(--accent-glow); }
+.cw-hero-progress-bar { height: 100%; background: var(--accent); }
 .cw-hero-info { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .cw-hero-label {
   font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
@@ -3100,7 +3099,7 @@ html[data-theme="light"] .shelf-cover .collection-cover { background: var(--surf
 .mobile-tabs button {
   flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;
   background: none; border: 0; color: var(--muted);
-  font: inherit; font-size: 0.64rem; padding: 6px 2px;
+  font: inherit; font-size: 11px; padding: 6px 2px;
   border-radius: var(--radius-sm); cursor: pointer;
   transition: background var(--transition), color var(--transition);
 }

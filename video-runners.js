@@ -22,7 +22,7 @@ const TIMEOUTS = Object.freeze({
 });
 
 const WORKER_URL = 'https://google-drive-file-viewer.missnlpp9.workers.dev/';
-const EXPECTED_WORKER_REV = '';
+const EXPECTED_WORKER_REV = '2026-12-22-r4';
 
 // Live scope: test stubs (deps) win, then module fallbacks, then globals.
 function createScope(deps, fallbacks) {
@@ -214,6 +214,7 @@ function createVideoBlobRunner(deps, fallbacks) {
     const directBlocked = !!(s.routeCooldown && s.routeCooldown.blocked(id, s.accessToken ? 'signedin' : 'public', directRoute));
     const turbo = s.isDownloadTurboEnabled();
     const directConcurrency = turbo ? 8 : 4;
+    const workerConcurrency = turbo ? 8 : 4;
     const directSource = {
       note: turbo ? ' (⚡ สปีดสูงสุด 8 ท่อ)' : '',
       url: directUrl,
@@ -221,12 +222,12 @@ function createVideoBlobRunner(deps, fallbacks) {
       rangeOpts: {chunk: 8388608, limit: directConcurrency, retries: 2, priority: 'high'}
     };
     const workerSource = {
-      note: ' (ผ่านเซิร์ฟเวอร์สำรอง' + (turbo ? ' 8 ท่อ' : '') + ')',
+      note: ' (ผ่านเซิร์ฟเวอร์สำรอง' + (turbo ? ' 8 ท่อ' : ' 4 ท่อ') + ')',
       url: WORKER_URL + '?id=' + encodeURIComponent(id) + '&continuous=1',
       headers: {},
-      rangeOpts: {chunk: 4194304, limit: 8, retries: 3, priority: 'high'}
+      rangeOpts: {chunk: 4194304, limit: workerConcurrency, retries: 3, priority: 'high'}
     };
-    // หากแหล่งตรงเพิ่งติดโควตา ให้ข้ามไปเริ่มดึงผ่าน Worker 6 ช่องขนานทันทีโดยไม่ต้องรอติด 403 ซ้ำ
+    // หากแหล่งตรงเพิ่งติดโควตา ให้ข้ามไปเริ่มดึงผ่าน Worker ทันทีโดยไม่ต้องรอติด 403 ซ้ำ
     const sources = auth.mode === 'none' ? [workerSource] : (directBlocked ? [workerSource, directSource] : [directSource, workerSource]);
     const progressBlob = function (loaded, total, pipes) {
       transfer.lastLoaded = loaded;

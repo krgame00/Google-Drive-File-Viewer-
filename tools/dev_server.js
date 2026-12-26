@@ -1,0 +1,102 @@
+#!/usr/bin/env node
+// Zero-dependency local static HTTP server used by start.bat when Python is unavailable.
+'use strict';
+
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+
+const MIME_TYPES = Object.freeze({
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.pdf': 'application/pdf',
+});
+
+function resolveSafePath(rootDir, rawUrl) {
+  const base = path.resolve(rootDir);
+  const urlPart = String(rawUrl || '/').split('?')[0].split('#')[0];
+  let decoded;
+  try {
+    decoded = decodeURIComponent(urlPart);
+  } catch (_) {
+    return null;
+  }
+  const rel = decoded === '/' ? '/index.html' : decoded;
+  if (!rel.startsWith('/') || rel.includes('\0')) return { forbidden: true };
+  const resolved = path.resolve(base, '.' + rel);
+  if (resolved !== base && !resolved.startsWith(base + path.sep)) {
+    return { forbidden: true };
+  }
+  return { filePath: resolved };
+}
+
+function createDevServer(rootDir) {
+  return http.createServer((req, res) => {
+    const result = resolveSafePath(rootDir, req.url);
+    if (!result) {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
+      return;
+    }
+    if (result.forbidden) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
+    let stat;
+    try {
+      stat = fs.statSync(result.filePath);
+    } catch (_) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+    if (!stat.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+    const ext = path.extname(result.filePath).toLowerCase();
+    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Cache-Control': 'no-store',
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    const stream = fs.createReadStream(result.filePath);
+    stream.on('error', () => {
+      if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Internal Error');
+    });
+    stream.pipe(res);
+  });
+}
+
+if (require.main === module) {
+  const port = Number(process.argv[2]) || 8000;
+  const rootDir = path.resolve(__dirname, '..');
+  const server = createDevServer(rootDir);
+  server.listen(port, '127.0.0.1', () => {
+    console.log('Server running at http://127.0.0.1:' + port);
+  });
+}
+
+module.exports = { MIME_TYPES, resolveSafePath, createDevServer };

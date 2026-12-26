@@ -11,8 +11,8 @@
 // closure and synchronized via live accessor getters/setters mirrored on the exported
 // video API and app-core.
 //
-// EXPECTED_WORKER_REV = '' is a dormant diagnostic hook for verifying x-gdv-worker-rev
-// headers against expected worker deployment revisions without interrupting live streams.
+// EXPECTED_WORKER_REV matches WORKER_REVISION in cloudflare-drive-worker.mjs so
+// warmVideoStream warns on x-gdv-worker-rev drift without interrupting live streams.
 //
 //   accessors (get/set)   accessToken, apiKey, tokenExpiry, mediaSession,
 //                         videoAttempt, videoAttemptTimer, videoSlowTimer,
@@ -263,7 +263,7 @@ function createVideoCenter(app) {
   // SW_SCRIPT_REV must be bumped whenever drive-stream-sw.js changes: the
   // registration URL carries it so a fresh release never races a poisoned
   // CDN edge cache of the un-versioned script URL.
-  const SW_SCRIPT_REV = '20261222-r2';
+  const SW_SCRIPT_REV = '20261226-r1';
   if (nav && 'serviceWorker' in nav && loc && URLCtor) {
     const streamSwScript = new URLCtor('drive-stream-sw.js?v=' + SW_SCRIPT_REV, loc.href).href;
     nav.serviceWorker.addEventListener('message', function (event) {
@@ -950,7 +950,7 @@ function createVideoCenter(app) {
         const next = !isDownloadTurboEnabled();
         setDownloadTurboEnabled(next);
         if (typeof app.showToast === 'function') {
-          app.showToast(next ? '⚡ เปิดโหมดสปีดสูงสุดแล้ว (ดาวน์โหลด 6 ท่อขนานเต็มสูบ)' : 'สลับกลับโหมดดาวน์โหลดปกติ (4 ท่อ)');
+          app.showToast(next ? '⚡ เปิดโหมดสปีดสูงสุดแล้ว (ดาวน์โหลด 8 ท่อขนานเต็มสูบ)' : 'สลับกลับโหมดดาวน์โหลดปกติ (4 ท่อ)');
         }
         return next;
       }
@@ -2063,6 +2063,7 @@ function createVideoCenter(app) {
     prefetchNextUp,
     cachedVideoThumb,
     tryStreamDirect,
+    warmVideoStream,
     probePublicStreamError,
     prioritizePlaybackSource,
     createPublicStreamRunner: (deps, fbs) => createPublicStreamRunner(deps, fbs || runnerFallbacks),

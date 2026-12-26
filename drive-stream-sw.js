@@ -275,7 +275,8 @@ function requestToken(clients, id) {
       const reply = data => {
         if (answered || settled) return;
         answered = true;
-        if (data && typeof data.token === 'string' && data.token.length) finish(data);
+        const normalized = GDVStreamProtocol.normalizeTokenReply(data);
+        if (normalized) finish(normalized);
         else if (--pending === 0) finish(null);
       };
       channel.port1.onmessage = event => reply(event.data);
@@ -305,7 +306,7 @@ async function streamFile(event, id, attempt) {
     const reporter = targets[0];
     const reply = await requestToken(targets, id);
     if (!reply || !reply.token) {
-      reporter.postMessage({type:'drive-stream-error',id,status:401,attempt,reason:'noToken'});
+      reporter.postMessage(GDVStreamProtocol.streamError({id, status: 401, attempt, reason: 'noToken'}));
       return failure(401);
     }
     const token = reply.token;
@@ -343,7 +344,7 @@ async function streamFile(event, id, attempt) {
           const headEnd = Number(served.sliceEnd);
           const headTotal = /^\d+$/.test(head.total) ? Number(head.total) : null;
           if (!request.signal.aborted && (!headTotal || headEnd + 1 < headTotal)) scheduleAheadChunk(id, token, headEnd + 1);
-          try { reporter.postMessage({type:'drive-stream-debug', path:'head-cache', status:served.response.status, range:served.response.headers.get('Content-Range'), length:served.response.headers.get('Content-Length'), headTotal:String(head.total), headBytes:String(head.bytes ? head.bytes.byteLength : '')}); } catch (_) {}
+          try { reporter.postMessage({type:'drive-stream-debug', path:'head-cache', status:served.response.status, range:served.response.headers.get('Content-Range'), length:served.response.headers.get('Content-Length'), headTotal:String(head.total), headBytes:String(head.blob ? head.blob.size : '')}); } catch (_) {}
           return served.response;
         }
         try { reporter.postMessage({type:'drive-stream-debug', path:'head-cache-miss'}); } catch (_) {}
@@ -362,7 +363,7 @@ async function streamFile(event, id, attempt) {
             method: request.method, headers, credentials: 'omit', cache: 'no-store',
             redirect: 'error', signal: request.signal
           }); } catch (_) {
-            if (!request.signal.aborted) reporter.postMessage({type:'drive-stream-error',id,status:502,reason:'streamFetchFailed',attempt});
+            if (!request.signal.aborted) reporter.postMessage(GDVStreamProtocol.streamError({id, status: 502, reason: 'streamFetchFailed', attempt}));
             return failure(502);
           }
           if (!upstream.ok) {
@@ -373,7 +374,7 @@ async function streamFile(event, id, attempt) {
               headers.set('Range', boundedRange);
               continue;
             }
-            reporter.postMessage({type:'drive-stream-error',id,status:upstream.status,reason,attempt});
+            reporter.postMessage(GDVStreamProtocol.streamError({id, status: upstream.status, reason, attempt}));
             return failure(upstream.status);
           }
           break;
@@ -402,7 +403,7 @@ async function streamFile(event, id, attempt) {
         : actual[3] !== '*' && Number(actual[3]) <= Number(actual[2]) ? 'total' : null;
       if (rangeFailure) {
         if (upstream.body) await upstream.body.cancel();
-        reporter.postMessage({type:'drive-stream-error',id,status:502,reason:'streamRangeUnsupported',attempt,rangeFailure,upstreamStatus:upstream.status});
+        reporter.postMessage(GDVStreamProtocol.streamError({id, status: 502, reason: 'streamRangeUnsupported', attempt, rangeFailure, upstreamStatus: upstream.status}));
         return failure(502);
       }
     }
@@ -504,17 +505,13 @@ self.addEventListener('message', event => {
     blockHeadServe(data.id);
     return;
   }
-  if (data.type !== 'drive-stream-prefetch') return;
-  const id = typeof data.id === 'string' ? data.id : '';
-  const token = typeof data.token === 'string' ? data.token : '';
-  const scope = typeof data.scope === 'string' && data.scope.length <= 200 ? data.scope : '';
-  if (!id || !/^[\w-]{1,200}$/.test(id) || !token || !scope || data.heads !== true) return;
+  const grant = GDVStreamProtocol.parsePrefetchGrant(data);
+  if (!grant) return;
+  const { id, token, scope, size, modifiedTime } = grant;
   if (prefetchInFlight.has(id)) {
-    if (port) try { port.postMessage({type: 'drive-stream-prefetch-result', ok: false, reason: 'inflight'}); } catch (_) {}
+    if (port) try { port.postMessage(GDVStreamProtocol.prefetchResult(false, 'inflight')); } catch (_) {}
     return;
   }
-  const size = Number(data.size) || 0;
-  const modifiedTime = typeof data.modifiedTime === 'string' ? data.modifiedTime.slice(0, 100) : '';
   const controller = new AbortController();
   const guard = setTimeout(() => controller.abort(), 45000);
   prefetchInFlight.add(id);
@@ -548,5 +545,5 @@ self.addEventListener('message', event => {
     }
   })();
   if (event.waitUntil) event.waitUntil(job.catch(() => {}));
-  if (port) job.then(ok => { try { port.postMessage({type: 'drive-stream-prefetch-result', ok: !!ok}); } catch (_) {} }).catch(() => {});
+  if (port) job.then(ok => { try { port.postMessage(GDVStreamProtocol.prefetchResult(!!ok)); } catch (_) {} }).catch(() => {});
 });

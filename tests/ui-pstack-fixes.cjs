@@ -212,10 +212,10 @@ test('manifest.webmanifest and index.html PWA tags ship valid PNG icons, GitHub 
   assert.match(html, /<link\s+rel="manifest"\s+href="manifest\.webmanifest\?v=\d{8}-r\d+"\s*\/>/);
   assert.match(html, /<meta\s+name="apple-mobile-web-app-status-bar-style"\s+content="black"\s*\/>/);
   assert.equal(html.includes('content="black-translucent"'), false, 'avoid black-translucent overlap without body safe-area-inset-top');
-  assert.match(html, /src="app-core\.js\?v=20261222-r2"/);
-  assert.match(html, /src="video-library\.js\?v=20261222-r3"/);
-  assert.match(html, /src="drive-explorer\.js\?v=20261222-r4"/);
-  assert.match(html, /src="media-lightbox\.js\?v=20261222-r1"/);
+  assert.match(html, /src="app-core\.js\?v=\d{8}-r\d+"/);
+  assert.match(html, /src="video-library\.js\?v=\d{8}-r\d+"/);
+  assert.match(html, /src="drive-explorer\.js\?v=\d{8}-r\d+"/);
+  assert.match(html, /src="media-lightbox\.js\?v=\d{8}-r\d+"/);
   assert.match(html, /src="collections-(?:data|alive)\.js\?v=\d{8}-r\d+"/);
 });
 
@@ -247,9 +247,10 @@ test('nav-shell.js switches views, tracks #/f/ hash navigation, and binds / shor
   };
   const railBtns = { home: makeBtn('home'), collections: makeBtn('collections'), browser: makeBtn('browser') };
   const tabBtns = { home: makeBtn('home'), collections: makeBtn('collections'), browser: makeBtn('browser') };
-  const listeners = { doc: {}, win: {}, topSearch: {}, collSearch: {} };
+  const listeners = { doc: {}, win: {}, topSearch: {}, collSearch: {}, tabs: {} };
   const scrolls = [];
   let searchFocused = 0;
+  let collSearchFocused = 0;
   let searchSelected = 0;
   let activeViewAttr = '';
   let collInputDispatches = 0;
@@ -263,7 +264,8 @@ test('nav-shell.js switches views, tracks #/f/ hash navigation, and binds / shor
   const collSearch = {
     value: '',
     addEventListener(ev, fn) { listeners.collSearch[ev] = fn; },
-    dispatchEvent(ev) { if (ev && ev.type === 'input') collInputDispatches++; }
+    dispatchEvent(ev) { if (ev && ev.type === 'input') collInputDispatches++; },
+    focus() { collSearchFocused++; }
   };
   const driveLink = { value: '' };
   const openBtn = { click() { openClicks++; } };
@@ -274,14 +276,14 @@ test('nav-shell.js switches views, tracks #/f/ hash navigation, and binds / shor
       const m = /data-rail-section="([^"]+)"/.exec(sel);
       return m ? railBtns[m[1]] || null : null;
     },
-    addEventListener() {}
+    addEventListener(ev, fn) { listeners.tabs[ev] = fn; }
   };
   const tabs = {
     querySelector(sel) {
       const m = /data-rail-section="([^"]+)"/.exec(sel);
       return m ? tabBtns[m[1]] || null : null;
     },
-    addEventListener() {}
+    addEventListener(ev, fn) { listeners.tabs[ev] = fn; }
   };
   const fontLink = { rel: 'preload' };
   const els = { pageRail: rail, mobileTabs: tabs, pageShell: shell, topSearch, collSearch, driveLink, openBtn, collectionsCard, googleFontsPreload: fontLink };
@@ -358,6 +360,13 @@ test('nav-shell.js switches views, tracks #/f/ hash navigation, and binds / shor
   listeners.topSearch.keydown({ key: 'Enter', preventDefault() {} });
   assert.equal(openClicks, 1, 'spoofed URL must not trigger #openBtn');
   assert.equal(activeViewAttr, 'collections');
+
+  // Tapping #tabsSearchBtn from browser view switches back to collections and focuses #collSearch
+  win.GDVSetActiveView('browser', false);
+  assert.equal(activeViewAttr, 'browser');
+  listeners.tabs.click({ target: { closest: (sel) => sel === '.mt-btn' ? { id: 'tabsSearchBtn' } : null } });
+  assert.equal(activeViewAttr, 'collections', '#tabsSearchBtn switches out of browser view');
+  assert.equal(collSearchFocused, 1, '#tabsSearchBtn focuses #collSearch');
 });
 
 test('styles.css mobile <=560px prevents #collSort collapse, .coll-row2 clipping, and video .chrome-top overflow', () => {

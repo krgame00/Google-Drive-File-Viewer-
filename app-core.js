@@ -9,6 +9,7 @@
       const core = window.GDVCore;
       if (!core) throw new Error("app-core requires GDVCore (app-state.js)");
       const {
+        MEDIA_CACHE,
         MEDIA_STREAM_FAIL_MSG,
         lsGet,
         lsSet,
@@ -163,6 +164,8 @@
       const mobileBar       = document.getElementById("mobileBar");
 
       const mbBack          = document.getElementById("mbBack");
+
+      const mbUp            = document.getElementById("mbUp");
 
       const mbHome          = document.getElementById("mbHome");
 
@@ -379,8 +382,29 @@
           }
 
           accessToken = null; tokenExpiry = 0; userProfile = null;
-          if (videoCache) videoCache.clear().then(refreshVideoCacheUI);
+          const clearTasks = [];
+          if (videoCache) clearTasks.push(videoCache.clear());
+          if (typeof headCacheClear === "function") clearTasks.push(headCacheClear());
+          if (clearTasks.length) Promise.all(clearTasks).then(refreshVideoCacheUI).catch(function () {});
           lsRemove('gdv_auth_remember');
+          if (typeof resetPersonalSyncState === "function") resetPersonalSyncState();
+          lsRemove('gdv_sync_file_id');
+          lsRemove('gdv_sync_last_push');
+          lsRemove('gdv_sync_last');
+          lsRemove('gdv_tags_fileid');
+          if (typeof localStorage !== "undefined" && localStorage && typeof localStorage.length === "number") {
+            try {
+              const thumbKeys = [];
+              for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.indexOf("gdv_thumb_") === 0) thumbKeys.push(k);
+              }
+              thumbKeys.forEach(function (k) { lsRemove(k); });
+            } catch (_) {}
+          }
+          if (typeof mediaThumbs === "object" && mediaThumbs) {
+            Object.keys(mediaThumbs).forEach(function (k) { delete mediaThumbs[k]; });
+          }
           if (window.GDVExplorerApi && window.GDVExplorerApi.explorer && typeof window.GDVExplorerApi.explorer.revokeWorkerSession === "function") {
             window.GDVExplorerApi.explorer.revokeWorkerSession();
           }
@@ -397,6 +421,11 @@
           if (lightbox.classList.contains("show")) closeLightbox();
 
           refreshAuthUI(false);
+          try {
+            if (typeof window !== "undefined" && window.dispatchEvent && typeof CustomEvent === "function") {
+              window.dispatchEvent(new CustomEvent("gdv-auth", { detail: { signedIn: false } }));
+            }
+          } catch (_) {}
 
           showToast("ออกจากระบบแล้ว");
 
@@ -840,7 +869,10 @@
           else resetImageView();
         }
         if (videoModal.classList.contains('show')) {
-          applyVideoAspect();
+          const videoMod = getVideoModule();
+          if (videoMod && videoMod.internals && typeof videoMod.internals.applyVideoAspect === 'function') {
+            videoMod.internals.applyVideoAspect();
+          }
           requestAnimationFrame(fitVideoPreview);
         }
       });
@@ -860,6 +892,9 @@
         ensureToken: (force) => ensureToken(force),
         cacheScope: () => videoCacheScope(),
         cacheLimit: () => videoCacheLimit(),
+        headCacheStats,
+        headCacheClear,
+        get Image() { return typeof Image !== "undefined" ? Image : undefined; },
         fileMeta: (id) => fileMetaOf(id),
         ls: {
           get: (k) => lsGet(k),
@@ -990,6 +1025,7 @@
       const personalSync = window.GDVPersonalSync.createPersonalSync({
         lsGet,
         lsSet,
+        lsRemove,
         getAccessToken: () => accessToken,
         getMediaThumbs: () => mediaThumbs,
         getDisplayedFolderId: () => displayedFolderId,
@@ -1002,7 +1038,11 @@
         readPersonalData,
         updatePersonalData,
         renderPersonalLibrary,
-        schedulePersonalSyncPull
+        schedulePersonalSyncPush,
+        schedulePersonalSyncPull,
+        recordPersonalDeletion,
+        clearPersonalDeletion,
+        resetSyncState: resetPersonalSyncState
       } = personalSync;
 
       function attachPersonalButtons(...args) {
@@ -1242,6 +1282,8 @@
 
       if (mbBack) mbBack.addEventListener("click", function () { smartBack(); });
 
+      if (mbUp) mbUp.addEventListener("click", function () { goUp(); });
+
       if (mbHome) mbHome.addEventListener("click", goHome);
 
       if (mbSearch) mbSearch.addEventListener("click", function () {
@@ -1420,6 +1462,18 @@
           decoded = decoded.trim();
           return decoded ? "__SEARCH__:" + decoded : null;
         }
+        let rawShared = null;
+        if (h.indexOf("#/f/__SHARED_DRIVE__:") === 0) {
+          rawShared = h.slice("#/f/__SHARED_DRIVE__:".length);
+        } else if (h.indexOf("#/f/__SHARED_DRIVE__%3A") === 0 || h.indexOf("#/f/__SHARED_DRIVE__%3a") === 0) {
+          rawShared = h.slice("#/f/__SHARED_DRIVE__%3A".length);
+        }
+        if (rawShared !== null) {
+          let decodedSd;
+          try { decodedSd = decodeURIComponent(rawShared); } catch (_) { decodedSd = rawShared; }
+          const sdMatch = decodedSd.trim().match(/^([a-zA-Z0-9_-]+)/);
+          return sdMatch ? "__SHARED_DRIVE__:" + sdMatch[1] : null;
+        }
         const m = h.match(/^#\/f\/([a-zA-Z0-9_-]+)/);
         return m ? m[1] : null;
       }
@@ -1438,35 +1492,23 @@
 
       });
 
-      // ถ้ามี hash เริ่มต้น (เช่น กดแชร์ลิงก์/refresh) ให้เปิดเลย
+      // ถ้ามี hash เริ่มต้น (เช่น กดแชร์ลิงก์/refresh) ให้ drive-explorer เรียกเปิดทันทีที่โหลดเสร็จ
 
-      const initialHashId = currentHashId();
-
-      if (initialHashId) {
-
-        setTimeout(function () {
-
-          // สร้าง entry "หน้าหลัก" คั่นไว้ก่อน เพื่อให้กด Back กลับมาหน้าหลักในแอป
-
-          // แทนการออกจากเว็บทันที (กรณีเข้าลิงก์ hash ตรง ๆ ไม่มีประวัติในแอป)
-
-          try {
-
-            const encodedInitial = initialHashId.indexOf("__SEARCH__:") === 0
-              ? "__SEARCH__:" + encodeURIComponent(initialHashId.slice("__SEARCH__:".length))
+      let initialHashOpened = false;
+      window.GDVExplorerOpenInitialHash = function (initialHashId) {
+        if (initialHashOpened || !initialHashId) return;
+        initialHashOpened = true;
+        try {
+          const encodedInitial = initialHashId.indexOf("__SEARCH__:") === 0
+            ? "__SEARCH__:" + encodeURIComponent(initialHashId.slice("__SEARCH__:".length))
+            : initialHashId.indexOf("__SHARED_DRIVE__:") === 0
+              ? "__SHARED_DRIVE__:" + encodeURIComponent(initialHashId.slice("__SHARED_DRIVE__:".length))
               : initialHashId;
-
-            history.replaceState({ fid: null }, "", location.pathname + location.search);
-
-            history.pushState({ fid: initialHashId }, "", "#/f/" + encodedInitial);
-
-          } catch (_) {}
-
-          applyHash(initialHashId);
-
-        }, 100);
-
-      }
+          history.replaceState({ fid: null }, "", location.pathname + location.search);
+          history.pushState({ fid: initialHashId }, "", "#/f/" + encodedInitial);
+        } catch (_) {}
+        applyHash(initialHashId);
+      };
 
 
 
@@ -1528,6 +1570,9 @@
         get currentMediaKind() { return currentMediaKind; },
         set currentMediaKind(value) { currentMediaKind = value; },
         get mediaThumbs() { return mediaThumbs; },
+        get Image() { return typeof Image !== "undefined" ? Image : undefined; },
+        get navStack() { return navStack; },
+        get currentFolderId() { return currentFolderId; },
         get videoCache() { return videoCache; },
         get routeCooldown() { return routeCooldown; },
         get MEDIA_STREAM_FAIL_MSG() { return MEDIA_STREAM_FAIL_MSG; },
@@ -1560,12 +1605,27 @@
         closeLightbox,
         showToast,
         refreshVideoCacheUI,
+        videoCacheLimit,
         videoCacheScope,
+        headCacheStats,
+        headCacheClear,
+        playlist: (kind) => mediaList(kind),
+        schedulePersonalSyncPush,
+        recordPersonalDeletion,
+        clearPersonalDeletion,
         resetPdfViewer,
         revokeCurrentDoc,
         pruneVpos,
         fallbackIframe,
         ensureToken,
+        openFolderById: function (fid) {
+          if (!fid) return false;
+          navStack = [{ id: fid, name: "Drive" }];
+          pushHash(fid);
+          openFolderAndReveal(fid);
+          ensureFolderName(fid);
+          return true;
+        },
         openCollectionItemById: function (id) {
           const collApi = window.GDVCollectionApi;
           return !!(collApi && typeof collApi.openItemById === "function" && collApi.openItemById(id));
@@ -1610,7 +1670,7 @@
         get visibleFiles() { return visibleFiles; },
         set visibleFiles(value) { visibleFiles = value; },
         get mediaThumbs() { return mediaThumbs; },
-        get Image() { return Image; },
+        get Image() { return typeof Image !== "undefined" ? Image : undefined; },
         set mediaThumbs(value) { mediaThumbs = value; },
         get folderCoverQueue() { return folderCoverQueue; },
         set folderCoverQueue(value) { folderCoverQueue = value; },
@@ -1653,6 +1713,9 @@
         showToast,
         squirtFile,
         readPersonalData,
+        schedulePersonalSyncPush,
+        recordPersonalDeletion,
+        clearPersonalDeletion,
         attachPersonalButtons,
         get attachWatchedButtons() {
           const v = getVideoModule();
@@ -1756,7 +1819,7 @@
         get window() { return window; },
         get Date() { return Date; },
         get URL() { return URL; },
-        get Image() { return Image; },
+        get Image() { return typeof Image !== "undefined" ? Image : undefined; },
         get console() { return console; },
         get setTimeout() { return setTimeout.bind(globalThis); },
         get clearTimeout() { return clearTimeout.bind(globalThis); },

@@ -24,3 +24,9 @@ jobs:
           done
       - name: Check collection data is in sync
         run: node tools/collection_data.js check
+      - name: Run Python tests
+        run: |
+          python3 -B tests/project_paths.py
+          python3 -B tests/test_patch_alive_sync.py
+      - name: Run PowerShell tests
+        run: pwsh -NoProfile -File tests/project-settings.ps1

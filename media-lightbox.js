@@ -687,9 +687,17 @@
     app.vidFrame.style.display = "block";
     revokeCurrentDoc();
 
-    // ใช้ blob + iframe เปิดเอกสาร (PDF/office) ผ่าน alt=media ไม่ติด quota (+ แคช ดูซ้ำได้ทันที)
+    // ใช้ blob + iframe เปิดเอกสารผ่าน alt=media เฉพาะกรณีไม่ได้บังคับพรีวิวและไม่ใช่ไฟล์ Office/Google Docs
+    const normalizedMime = String(mimeType || "").toLowerCase().split(";")[0].trim();
+    const isOfficeOrGoogleDoc =
+      normalizedMime.indexOf("application/vnd.openxmlformats-officedocument.") === 0 ||
+      normalizedMime.indexOf("application/vnd.google-apps.") === 0 ||
+      normalizedMime === "application/msword" ||
+      normalizedMime === "application/vnd.ms-excel" ||
+      normalizedMime === "application/vnd.ms-powerpoint" ||
+      /\.(?:docx?|xlsx?|pptx?)$/i.test(name || "");
     const auth = app.authParams();
-    if (auth.mode !== "none") {
+    if (!forceDrivePreview && !isOfficeOrGoogleDoc && auth.mode !== "none") {
       const url = "https://www.googleapis.com/drive/v3/files/" + id + "?alt=media" +
         (auth.mode === "key" ? "&key=" + app.apiKey : "");
       const headers = auth.mode === "bearer" ? { Authorization: "Bearer " + app.accessToken } : {};

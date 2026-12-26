@@ -7,6 +7,7 @@
     const d = deps || {};
     const lsGet = d.lsGet || (k => { try { return localStorage.getItem(k); } catch (_) { return null; } });
     const lsSet = d.lsSet || ((k, v) => { try { localStorage.setItem(k, v); } catch (_) {} });
+    const lsRemove = d.lsRemove || (k => { try { localStorage.removeItem(k); } catch (_) {} });
     const getAccessToken = d.getAccessToken || (() => null);
     const getMediaThumbs = d.getMediaThumbs || (() => ({}));
     const getDisplayedFolderId = d.getDisplayedFolderId || (() => null);
@@ -28,7 +29,12 @@
         format: "drive-viewer-personal", version: 1,
         favorites: list("favorites", named, x => ({ id: x.id, name: x.name })),
         watched: list("watched", validId, x => x),
-        continueWatching: list("continueWatching", x => named(x) && Number.isFinite(x.position) && x.position > 2 && x.position < 1e9, x => ({ id: x.id, name: x.name, position: Math.floor(x.position), updated: Number.isFinite(x.updated) ? x.updated : 0 })).slice(0, 30),
+        continueWatching: list("continueWatching", x => named(x) && Number.isFinite(x.position) && x.position > 2 && x.position < 1e9 && (x.duration === undefined || (Number.isFinite(x.duration) && x.duration > 0 && x.duration < 1e9)) && (x.folderId === undefined || validId(x.folderId)), x => {
+          const out = { id: x.id, name: x.name, position: Math.floor(x.position), updated: Number.isFinite(x.updated) ? x.updated : 0 };
+          if (Number.isFinite(x.duration) && x.duration > 0) out.duration = Math.floor(x.duration);
+          if (validId(x.folderId)) out.folderId = x.folderId;
+          return out;
+        }).slice(0, 30),
         watchLater: list("watchLater", x => named(x) && ["image", "video"].includes(x.kind), x => ({ id: x.id, name: x.name, kind: x.kind })),
         covers: list("covers", x => x && validId(x.id) && validId(x.fileId), x => ({ id: x.id, fileId: x.fileId })),
         hideCovers: data.hideCovers
@@ -66,33 +72,150 @@
     // เก็บเป็นไฟล์ JSON ในพื้นที่ส่วนตัวของแอป (มองไม่เห็นใน Drive, ไม่นับโควตาที่ผู้ใช้เห็น)
     // ผสานแบบ union ตาม id — ดูต่อ: เลือกตำแหน่งที่ดูไกลกว่า, ปกทำในเครื่องใดยังอยู่กับเครื่องนั้น
     const PERSONAL_SYNC_NAME = "gdv-personal-sync.json";
+    const PERSONAL_SYNC_DELETED_KEY = "gdv_sync_deleted";
+    const SYNC_BUCKETS = ["favorites", "watched", "continueWatching", "watchLater"];
+    const TOMBSTONE_TTL_MS = 90 * 86400000;
+    const validSyncId = id => typeof id === "string" && /^[\w-]{1,200}$/.test(id);
+    const removeKey = k => { if (typeof lsRemove === "function") lsRemove(k); else lsSet(k, ""); };
     let personalSyncFileId = lsGet("gdv_sync_file_id") || null;
     let personalSyncPushTimer = null;
     let personalSyncLastPushed = lsGet("gdv_sync_last_push") || "";
     let personalSyncBusy = false;
     let personalSyncLastError = "";
 
+    function sanitizeDeletedMap(raw) {
+      const now = Date.now();
+      const out = { favorites: {}, watched: {}, continueWatching: {}, watchLater: {} };
+      if (!raw || typeof raw !== "object") return out;
+      SYNC_BUCKETS.forEach(bucket => {
+        const src = raw[bucket];
+        if (!src || typeof src !== "object" || Array.isArray(src)) return;
+        const entries = Object.entries(src)
+          .filter(([id, ts]) => validSyncId(id) && Number.isFinite(ts) && ts > 0 && (now - ts) <= TOMBSTONE_TTL_MS)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 500);
+        entries.forEach(([id, ts]) => { out[bucket][id] = ts; });
+      });
+      return out;
+    }
+
+    function readDeletedMap() {
+      try { return sanitizeDeletedMap(JSON.parse(lsGet(PERSONAL_SYNC_DELETED_KEY) || "{}")); }
+      catch (_) { return sanitizeDeletedMap(null); }
+    }
+
+    function writeDeletedMap(map) {
+      lsSet(PERSONAL_SYNC_DELETED_KEY, JSON.stringify(sanitizeDeletedMap(map)));
+    }
+
+    function mergeDeletedMaps(localMap, remoteMap) {
+      const a = sanitizeDeletedMap(localMap);
+      const b = sanitizeDeletedMap(remoteMap);
+      const out = { favorites: {}, watched: {}, continueWatching: {}, watchLater: {} };
+      SYNC_BUCKETS.forEach(bucket => {
+        const keys = new Set([...Object.keys(a[bucket]), ...Object.keys(b[bucket])]);
+        keys.forEach(id => {
+          out[bucket][id] = Math.max(a[bucket][id] || 0, b[bucket][id] || 0);
+        });
+      });
+      return sanitizeDeletedMap(out);
+    }
+
+    function recordPersonalDeletion(bucket, id) {
+      if (!SYNC_BUCKETS.includes(bucket) || !validSyncId(id)) return;
+      const map = readDeletedMap();
+      map[bucket][id] = Date.now();
+      writeDeletedMap(map);
+    }
+
+    function clearPersonalDeletion(bucket, id) {
+      if (!SYNC_BUCKETS.includes(bucket) || !validSyncId(id)) return;
+      const map = readDeletedMap();
+      if (!(id in map[bucket])) return;
+      delete map[bucket][id];
+      writeDeletedMap(map);
+    }
+
     function personalSyncEnabled() { return !!getAccessToken(); }
 
     function personalSyncSnapshot() {
       const data = readPersonalData();
-      return { format: "gdv-personal-sync", version: 1, updatedAt: Date.now(), favorites: data.favorites, watched: data.watched, continueWatching: data.continueWatching, watchLater: data.watchLater, hideCovers: data.hideCovers };
+      const deleted = readDeletedMap();
+      const hasAnyDeleted = SYNC_BUCKETS.some(bucket => Object.keys(deleted[bucket]).length > 0);
+      const snap = { format: "gdv-personal-sync", version: 1, updatedAt: Date.now(), favorites: data.favorites, watched: data.watched, continueWatching: data.continueWatching, watchLater: data.watchLater, hideCovers: data.hideCovers };
+      if (hasAnyDeleted) snap.deleted = deleted;
+      return snap;
+    }
+
+    function personalSyncFingerprint(snap) {
+      return JSON.stringify({
+        favorites: snap.favorites,
+        watched: snap.watched,
+        continueWatching: snap.continueWatching,
+        watchLater: snap.watchLater,
+        hideCovers: snap.hideCovers,
+        deleted: snap.deleted || {}
+      });
     }
 
     function mergePersonalSyncSnapshot(remote) {
       const local = readPersonalData();
+      const localDel = readDeletedMap();
+      const remoteDel = sanitizeDeletedMap(remote && remote.deleted);
+      const remoteFavs = Array.isArray(remote && remote.favorites) ? remote.favorites : [];
+      const remoteWatched = Array.isArray(remote && remote.watched) ? remote.watched : [];
+      const remoteContinue = Array.isArray(remote && remote.continueWatching) ? remote.continueWatching : [];
+      const remoteWatchLater = Array.isArray(remote && remote.watchLater) ? remote.watchLater : [];
+
+      const remoteFavIds = new Set(remoteFavs.map(item => item && item.id));
+      const remoteWatchLaterIds = new Set(remoteWatchLater.map(item => item && item.id));
+      const remoteWatchedIds = new Set(remoteWatched);
+      const remoteContinueIds = new Set(remoteContinue.map(item => item && item.id));
+
+      const filteredLocal = {
+        ...local,
+        favorites: local.favorites.filter(item => !(remoteDel.favorites[item.id] && !remoteFavIds.has(item.id))),
+        watchLater: local.watchLater.filter(item => !(remoteDel.watchLater[item.id] && !remoteWatchLaterIds.has(item.id))),
+        watched: local.watched.filter(id => !(remoteDel.watched[id] && !remoteWatchedIds.has(id))),
+        continueWatching: local.continueWatching.filter(item => {
+          const delTs = remoteDel.continueWatching[item.id];
+          return !(delTs && !remoteContinueIds.has(item.id) && (item.updated || 0) <= delTs);
+        })
+      };
+
+      const filteredRemoteFavs = remoteFavs.filter(item => !(item && localDel.favorites[item.id]));
+      const filteredRemoteWatchLater = remoteWatchLater.filter(item => !(item && localDel.watchLater[item.id]));
+      const filteredRemoteWatched = remoteWatched.filter(id => !localDel.watched[id]);
+      const filteredRemoteContinue = remoteContinue.filter(item => {
+        if (!item) return false;
+        const delTs = localDel.continueWatching[item.id];
+        return !(delTs && (item.updated || 0) <= delTs);
+      });
+
       const keepFurthest = new Map();
-      local.continueWatching.concat(remote.continueWatching || []).forEach(item => {
+      filteredLocal.continueWatching.concat(filteredRemoteContinue).forEach(item => {
         const prev = keepFurthest.get(item.id);
-        if (!prev || (item.position || 0) > (prev.position || 0)) keepFurthest.set(item.id, item);
+        if (!prev) { keepFurthest.set(item.id, { ...item }); return; }
+        const winner = (item.position || 0) > (prev.position || 0) ? { ...item } : { ...prev };
+        const other = (item.position || 0) > (prev.position || 0) ? prev : item;
+        if (winner.duration === undefined && other.duration !== undefined) winner.duration = other.duration;
+        if (winner.folderId === undefined && other.folderId !== undefined) winner.folderId = other.folderId;
+        keepFurthest.set(item.id, winner);
       });
-      return mergePersonalData(local, {
+
+      return mergePersonalData(filteredLocal, {
         format: "drive-viewer-personal", version: 1,
-        favorites: remote.favorites || [], watched: remote.watched || [],
+        favorites: filteredRemoteFavs,
+        watched: filteredRemoteWatched,
         continueWatching: Array.from(keepFurthest.values()),
-        watchLater: remote.watchLater || [], covers: [],
-        hideCovers: !!remote.hideCovers || local.hideCovers
+        watchLater: filteredRemoteWatchLater,
+        covers: [],
+        hideCovers: !!(remote && remote.hideCovers) || filteredLocal.hideCovers
       });
+    }
+
+    function mergeRemoteDeleted(remote) {
+      writeDeletedMap(mergeDeletedMaps(readDeletedMap(), remote && remote.deleted));
     }
 
     async function personalSyncRemoteFileId() {
@@ -100,37 +223,49 @@
       const token = getAccessToken();
       const url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=" + encodeURIComponent("name='" + PERSONAL_SYNC_NAME + "' and trashed=false") + "&fields=files(id)&pageSize=5";
       const res = await fetch(url, { headers: { Authorization: "Bearer " + token } });
-      if (!res.ok) throw new Error("syncListFailed");
+      if (!res.ok) throw new Error("syncListFailed:" + res.status);
       const data = await res.json();
       personalSyncFileId = (data.files && data.files[0] && data.files[0].id) || null;
       if (personalSyncFileId) lsSet("gdv_sync_file_id", personalSyncFileId);
       return personalSyncFileId;
     }
 
+    async function createPersonalSyncFile(token) {
+      const create = await fetch("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder", {
+        method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: PERSONAL_SYNC_NAME, mimeType: "application/json", parents: ["appDataFolder"] })
+      });
+      if (!create.ok) throw new Error("syncCreateFailed:" + create.status);
+      const fileId = (await create.json()).id;
+      personalSyncFileId = fileId; lsSet("gdv_sync_file_id", fileId);
+      return fileId;
+    }
+
     async function pushPersonalSync(force) {
       if (!personalSyncEnabled() || personalSyncBusy) return;
-      const snapshot = JSON.stringify(personalSyncSnapshot());
-      if (!force && snapshot === personalSyncLastPushed) return;
+      const snapObj = personalSyncSnapshot();
+      const fingerprint = personalSyncFingerprint(snapObj);
+      if (!force && fingerprint === personalSyncLastPushed) return;
+      const payload = JSON.stringify(snapObj);
       personalSyncBusy = true;
       try {
         const token = getAccessToken();
         let fileId = await personalSyncRemoteFileId();
-        if (!fileId) {
-          const create = await fetch("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder", {
-            method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-            body: JSON.stringify({ name: PERSONAL_SYNC_NAME, mimeType: "application/json", parents: ["appDataFolder"] })
-          });
-          if (!create.ok) throw new Error("syncCreateFailed");
-          fileId = (await create.json()).id;
-          personalSyncFileId = fileId; lsSet("gdv_sync_file_id", fileId);
-        }
-        const upload = await fetch("https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(fileId) + "?uploadType=media", {
-          method: "PATCH", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: snapshot
+        if (!fileId) fileId = await createPersonalSyncFile(token);
+        let upload = await fetch("https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(fileId) + "?uploadType=media", {
+          method: "PATCH", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: payload
         });
-        if (!upload.ok) throw new Error("syncPushFailed");
-        personalSyncLastPushed = snapshot; lsSet("gdv_sync_last_push", snapshot);
+        if (upload.status === 404) {
+          personalSyncFileId = null; removeKey("gdv_sync_file_id");
+          fileId = await createPersonalSyncFile(token);
+          upload = await fetch("https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(fileId) + "?uploadType=media", {
+            method: "PATCH", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: payload
+          });
+        }
+        if (!upload.ok) throw new Error("syncPushFailed:" + upload.status);
+        personalSyncLastPushed = fingerprint; lsSet("gdv_sync_last_push", fingerprint);
         lsSet("gdv_sync_last", String(Date.now())); personalSyncLastError = "";
-      } catch (_) { personalSyncLastError = "push"; } finally { personalSyncBusy = false; renderPersonalSyncStatus(); }
+      } catch (err) { personalSyncLastError = (err && err.message) ? err.message : "push"; } finally { personalSyncBusy = false; renderPersonalSyncStatus(); }
     }
 
     function schedulePersonalSyncPush() {
@@ -144,18 +279,26 @@
       personalSyncBusy = true;
       try {
         const token = getAccessToken();
-        const fileId = await personalSyncRemoteFileId();
+        let fileId = await personalSyncRemoteFileId();
         if (!fileId) return;
-        const res = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media", { headers: { Authorization: "Bearer " + token } });
-        if (!res.ok) throw new Error("syncPullFailed");
+        let res = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media", { headers: { Authorization: "Bearer " + token } });
+        if (res.status === 404) {
+          personalSyncFileId = null; removeKey("gdv_sync_file_id");
+          fileId = await personalSyncRemoteFileId();
+          if (!fileId) { personalSyncLastError = ""; return; }
+          res = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media", { headers: { Authorization: "Bearer " + token } });
+        }
+        if (!res.ok) throw new Error("syncPullFailed:" + res.status);
         const remote = await res.json();
         if (!remote || remote.format !== "gdv-personal-sync") return;
         const before = JSON.stringify(readPersonalData());
-        applyPersonalData(mergePersonalSyncSnapshot(remote));
+        const merged = mergePersonalSyncSnapshot(remote);
+        applyPersonalData(merged);
+        mergeRemoteDeleted(remote);
         renderPersonalLibrary();
         if (JSON.stringify(readPersonalData()) !== before) schedulePersonalSyncPush();
         lsSet("gdv_sync_last", String(Date.now())); personalSyncLastError = "";
-      } catch (_) { personalSyncLastError = "pull"; } finally { personalSyncBusy = false; renderPersonalSyncStatus(); }
+      } catch (err) { personalSyncLastError = (err && err.message) ? err.message : "pull"; } finally { personalSyncBusy = false; renderPersonalSyncStatus(); }
     }
 
     function renderPersonalSyncStatus() {
@@ -163,9 +306,13 @@
       if (!el) return;
       if (!getAccessToken()) { el.textContent = "ซิงก์ข้ามเครื่อง: ลงชื่อเข้าใช้ Google ก่อน"; return; }
       const last = Number(lsGet("gdv_sync_last") || 0);
-      el.textContent = personalSyncLastError
-        ? "ซิงก์ข้ามเครื่องไม่สำเร็จ — กดซิงก์อีกครั้งเพื่อลองใหม่"
-        : last ? "ซิงก์ข้ามเครื่องล่าสุด: " + new Date(last).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })
+      if (personalSyncLastError) {
+        el.textContent = /:401$/.test(personalSyncLastError)
+          ? "ซิงก์ข้ามเครื่องไม่สำเร็จ (เซสชันหมดอายุ) — ลงชื่อเข้าใช้ใหม่แล้วลองอีกครั้ง"
+          : "ซิงก์ข้ามเครื่องไม่สำเร็จ — กดซิงก์อีกครั้งเพื่อลองใหม่";
+        return;
+      }
+      el.textContent = last ? "ซิงก์ข้ามเครื่องล่าสุด: " + new Date(last).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })
         : "ซิงก์ข้ามเครื่อง: พร้อมใช้ — กดซิงก์เพื่ออัปโหลดครั้งแรก";
     }
 
@@ -175,6 +322,18 @@
       if (Date.now() - personalSyncPullAt < 30000) return;
       personalSyncPullAt = Date.now();
       setTimeout(function () { pullPersonalSync().catch(function () {}); }, 1500);
+    }
+
+    function resetSyncState() {
+      if (personalSyncPushTimer) { clearTimeout(personalSyncPushTimer); personalSyncPushTimer = null; }
+      personalSyncFileId = null;
+      personalSyncLastPushed = "";
+      personalSyncLastError = "";
+      personalSyncPullAt = 0;
+      removeKey("gdv_sync_file_id");
+      removeKey("gdv_sync_last_push");
+      removeKey("gdv_sync_last");
+      renderPersonalSyncStatus();
     }
 
     function applyPersonalData(input) {
@@ -190,7 +349,22 @@
     }
 
     function updatePersonalData(change) {
-      try { const data = readPersonalData(); change(data); applyPersonalData(data); schedulePersonalSyncPush(); return true; }
+      try {
+        const data = readPersonalData();
+        const beforeIds = {};
+        SYNC_BUCKETS.forEach(bucket => {
+          beforeIds[bucket] = new Set((data[bucket] || []).map(item => typeof item === "string" ? item : item.id));
+        });
+        change(data);
+        applyPersonalData(data);
+        SYNC_BUCKETS.forEach(bucket => {
+          const afterIds = new Set((data[bucket] || []).map(item => typeof item === "string" ? item : item.id));
+          beforeIds[bucket].forEach(id => { if (!afterIds.has(id)) recordPersonalDeletion(bucket, id); });
+          afterIds.forEach(id => { if (!beforeIds[bucket].has(id)) clearPersonalDeletion(bucket, id); });
+        });
+        schedulePersonalSyncPush();
+        return true;
+      }
       catch (_) { alert("บันทึกไม่ได้ พื้นที่เก็บข้อมูลอาจเต็มหรือถูกปิดใช้งาน"); return false; }
     }
 
@@ -334,6 +508,9 @@
       pullPersonalSync,
       schedulePersonalSyncPush,
       schedulePersonalSyncPull,
+      recordPersonalDeletion,
+      clearPersonalDeletion,
+      resetSyncState,
       renderPersonalSyncStatus,
       updatePersonalData,
       renderPersonalLibrary

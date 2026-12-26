@@ -38,17 +38,19 @@
 
   // group dates for chips
 
-  const dates = Array.from(new Set(XBEP_COLLECTION.map(function(c){return c.date||"ไม่ระบุ"}))).filter(Boolean);
-
   // sort dates newest first by d.m.yy
 
   function dateKey(d){ var m=(d||"").match(/(\d+)\.(\d+)\.(\d+)/); if(!m) return 0; return parseInt(m[3])*10000+parseInt(m[2])*100+parseInt(m[1]); }
 
-  dates.sort(function(a,b){ return dateKey(b)-dateKey(a); });
-
   const allChip = {label:"ทั้งหมด", value:"all"};
-
-  const chipList = [allChip].concat(dates.map(function(d){ return {label:d, value:d}; }));
+  let dates = [];
+  let chipList = [allChip];
+  function buildChips(){
+    dates = Array.from(new Set(XBEP_COLLECTION.map(function(c){return c.date||"ไม่ระบุ"}))).filter(Boolean);
+    dates.sort(function(a,b){ return dateKey(b)-dateKey(a); });
+    chipList = [allChip].concat(dates.map(function(d){ return {label:d, value:d}; }));
+  }
+  buildChips();
 
   let activeDate = localStorage.getItem("gdv_coll_date") || "all";
 
@@ -86,6 +88,7 @@
   var tagOverrides = tagLoad();
   function effSq(c){ var o=tagOverrides[c.id]||(c.prev_id&&tagOverrides[c.prev_id]); if(o) return !!o.s; return !!c.squirting; }
   var tagPushTimer=null, tagFileId=localStorage.getItem(TAG_FILE_LS)||null, tagLastToken=null, tagBusy=false;
+  function clearTagFileId(){ tagFileId=null; try{ if(localStorage && typeof localStorage.removeItem==="function") localStorage.removeItem(TAG_FILE_LS); }catch(_){} }
   function tagStatus(t){ var el=document.getElementById("collTagSyncStatus"); if(el) el.textContent=t; }
   function tagMerge(remote){
     var changed=false;
@@ -110,19 +113,32 @@
       if(j.files&&j.files.length){
         tagFileId=j.files[0].id; localStorage.setItem(TAG_FILE_LS,tagFileId);
         var d=await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(tagFileId)+"?alt=media",{headers:{Authorization:"Bearer "+token}});
-        if(d.ok){ var body=await d.json(); var ch=tagMerge(body.tags); tagStatus("ซิงก์แล้ว"+(ch?" (มีอัปเดต)":"")); tagPushMerged(token); }
-        else tagStatus("ดึงไม่สำเร็จ");
-      } else tagStatus("ยังไม่มีแท็กบน Drive");
+        if(d.status===404){ clearTagFileId(); tagStatus("ยังไม่มีแท็กบน Drive"); }
+        else if(d.ok){ var body=await d.json(); var ch=tagMerge(body.tags); tagStatus("ซิงก์แล้ว"+(ch?" (มีอัปเดต)":"")); tagPushMerged(token); }
+        else tagStatus("ดึงไม่สำเร็จ (HTTP "+d.status+")");
+      } else { clearTagFileId(); tagStatus("ยังไม่มีแท็กบน Drive"); }
     }catch(_){ tagStatus("ซิงก์ไม่สำเร็จ"); } finally { tagBusy=false; }
+  }
+  async function tagCreateFile(token){
+    var c=await fetch("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({name:TAG_NAME,parents:["appDataFolder"],mimeType:"application/json"})});
+    if(!c.ok) return null;
+    var id=(await c.json()).id;
+    tagFileId=id; localStorage.setItem(TAG_FILE_LS,tagFileId);
+    return id;
   }
   async function tagPushMerged(token){
     try{
       var payload=JSON.stringify({version:1,tags:tagOverrides});
       if(!tagFileId){
-        var c=await fetch("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({name:TAG_NAME,parents:["appDataFolder"],mimeType:"application/json"})});
-        if(!c.ok) return false; tagFileId=(await c.json()).id; localStorage.setItem(TAG_FILE_LS,tagFileId);
+        if(!(await tagCreateFile(token))) return false;
       }
-      var u=await fetch("https://www.googleapis.com/upload/drive/v3/files/"+encodeURIComponent(tagFileId)+"?uploadType=media",{method:"PATCH",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:payload}); return !!(u&&u.ok);
+      var u=await fetch("https://www.googleapis.com/upload/drive/v3/files/"+encodeURIComponent(tagFileId)+"?uploadType=media",{method:"PATCH",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:payload});
+      if(u&&u.status===404){
+        clearTagFileId();
+        if(!(await tagCreateFile(token))) return false;
+        u=await fetch("https://www.googleapis.com/upload/drive/v3/files/"+encodeURIComponent(tagFileId)+"?uploadType=media",{method:"PATCH",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:payload});
+      }
+      return !!(u&&u.ok);
     }catch(_){ return false; }
   }
   function tagSchedulePush(){
@@ -133,8 +149,10 @@
   var lastOpenedCollectionId = null;
   function findActiveCollectionItem(){
     var driveIds = [];
-    if (window.GDVVideo && typeof window.GDVVideo.currentId === "function") {
-      var vidId = window.GDVVideo.currentId();
+    if (window.GDVVideo) {
+      var vidId = typeof window.GDVVideo.currentId === "function"
+        ? window.GDVVideo.currentId()
+        : window.GDVVideo.vidCurrentId;
       if (vidId) driveIds.push(vidId);
     }
     if (Array.isArray(appApi.navStack)) {
@@ -235,10 +253,10 @@
     try{
       if(appApi.accessToken){
         if(appApi.accessToken!==tagLastToken){ tagLastToken=appApi.accessToken; tagPull(); }
-      } else tagLastToken=null;
+      } else { clearTagFileId(); tagLastToken=null; }
     }catch(_){}
   },3000);
-  try{window.addEventListener("gdv-auth",function(){ tagPull(); });}catch(_){}
+  try{window.addEventListener("gdv-auth",function(){ if(appApi.accessToken) tagPull(); else { clearTagFileId(); tagLastToken=null; } });}catch(_){}
   try{if(appApi.accessToken) tagPull();}catch(_){}
   let collPage = parseInt(localStorage.getItem("gdv_coll_page")||"1",10) || 1;
   let collPageMode = localStorage.getItem("gdv_coll_pagemode")!=="0";
@@ -472,7 +490,8 @@
   // เปิดรายการคลังตาม id ผ่าน bridge — เส้นทางเดียวกับการ์ดคลัง/ปุ่มสุ่ม (hero ดูต่อยิงมาที่นี่)
   // คืน false เมื่อ id ไม่อยู่ในคลัง เพื่อให้ผู้เรียก fallback เปิดหน้าไฟล์บน Drive แทน
   appApi.openItemById = function (id) {
-    var item = (typeof XBEP_COLLECTION !== "undefined" ? XBEP_COLLECTION : []).find(function (x) { return x.id === id; });
+    var list = typeof XBEP_COLLECTION !== "undefined" ? XBEP_COLLECTION : [];
+    var item = list.find(function (x) { return x.id === id || appApi.extractId(x.url) === id; });
     if (!item) return false;
     openCollectionItem(item);
     return true;
@@ -678,7 +697,11 @@
         added = true;
       }
     });
-    if (added && typeof buildChips === "function") buildChips();
+    if (added) {
+      buildChips();
+      renderChips();
+      renderQualityChips();
+    }
   }
   function ensureDeadLoaded() {
     if (deadChunkLoaded) return Promise.resolve();

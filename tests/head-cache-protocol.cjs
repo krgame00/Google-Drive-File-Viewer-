@@ -258,3 +258,15 @@ test('drive-stream-bypass-head with file id skips head cache only for that file'
     'file1 must bypass head cache and refetch opening chunk'
   );
 });
+
+test('head-cache hit debug message reports head.blob.size instead of undefined head.bytes', async () => {
+  const app = setup({reply: fullReply});
+  const body = await (await app.request('__drive_stream?id=fileDbg')).text();
+  app.errors.length = 0;
+  const res2 = await app.request('__drive_stream?id=fileDbg');
+  assert.equal(res2.status, 206);
+  assert.equal(await res2.text(), body);
+  const dbg = app.errors.find(m => m && m.type === 'drive-stream-debug' && m.path === 'head-cache');
+  assert.ok(dbg, 'drive-stream-debug message emitted on head-cache hit');
+  assert.equal(dbg.headBytes, String(body.length), 'headBytes must equal cached blob size');
+});

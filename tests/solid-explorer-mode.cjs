@@ -758,9 +758,8 @@ test('[Critical #3] #/f/__SEARCH__: hash encoding/decoding preserves special cha
     applyHash(id) { applied.push(id); },
     currentHashId() { return virtualId; }
   };
-  const initTimer = scheduled.find(t => t.ms === 100);
-  assert.ok(initTimer, 'app-core schedules initial hash apply');
-  initTimer.cb();
+  assert.equal(typeof ctx.window.GDVExplorerOpenInitialHash, 'function', 'app-core publishes GDVExplorerOpenInitialHash');
+  ctx.window.GDVExplorerOpenInitialHash(ctx.window.GDVExplorerApi.explorer.currentHashId());
   assert.deepEqual(applied, [virtualId], 'app-core initial boot preserves full __SEARCH__:<query> without truncating at colon');
   assert.equal(pushed[0].url, '#/f/__SEARCH__:' + encodeURIComponent(rawQuery));
 });

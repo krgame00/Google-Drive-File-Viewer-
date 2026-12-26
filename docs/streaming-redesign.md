@@ -46,3 +46,7 @@ Keep-but-confine `with` under enforcement tests (class stays one paste away); fu
 ## Next implementation step
 
 Slice 1: write `stream-protocol.js`, switch the SW to `importScripts` + head-stats/clear handlers + readHead self-heal/at-touch, move the page's head stats/clear onto SW messages (delete `headCacheAdmin`), add the `__video_cache/` prefix guard to `browserStore.list()`, and pin it with `tests/head-cache-protocol.cjs` — the BUG 1 trap test that fails on today's code.
+
+## Implementation status note (2026-12-26)
+
+`app-core.js` currently publishes both `window.GDVVideoApi` (consumed by `video-player.js`) and `window.GDVVideoHost` with parity across `videoCacheLimit`, `playlist`, `headCacheStats`, `headCacheClear`, and `Image`. Unifying both objects into a single interface remains optional cleanup.

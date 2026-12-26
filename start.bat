@@ -44,7 +44,7 @@ if %errorlevel%==0 (
     echo  กด Ctrl+C เพื่อหยุดเซิร์ฟเวอร์
     echo.
     start http://localhost:8000/index.html
-    node -e "require('http').createServer((req,res)=>{const fs=require('fs');const p='.'+(req.url==='/'?'/index.html':req.url.split('?')[0]);try{const b=fs.readFileSync(p);res.writeHead(200,{'Content-Type':require('mime-types')?.lookup(p)||'text/html'});res.end(b)}catch(e){res.writeHead(404);res.end('Not Found')}}).listen(8000,()=>console.log('Server running at http://localhost:8000'))"
+    node "%~dp0tools\dev_server.js" 8000
     pause
     exit /b
 )

@@ -169,6 +169,7 @@
       if (!btn) return;
       if (btn.id === "tabsLibraryBtn") { openLibrary(); return; }
       if (btn.id === "tabsSearchBtn") {
+        setActiveView("collections", false);
         var card = document.getElementById("collectionsCard");
         var input = document.getElementById("collSearch");
         if (card) card.scrollIntoView({ block: "start" });

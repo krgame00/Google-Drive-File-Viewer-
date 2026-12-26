@@ -92,8 +92,10 @@ function inject() {
 }
 
 function check() {
-  const a = JSON.stringify(readDataSide().arr);
-  const b = JSON.stringify(readJsonSide());
+  const allArr = readDataSide().arr;
+  const jsonArr = readJsonSide();
+  const a = JSON.stringify(allArr);
+  const b = JSON.stringify(jsonArr);
   if (a !== b) {
     console.error("check: ข้อมูลใน collections-data.js กับ collections_merged.json ไม่ตรงกัน — รัน extract หรือ inject เพื่อซิงก์");
     process.exit(1);
@@ -107,13 +109,28 @@ function check() {
       console.error("check: รูปแบบ collections-alive.js หรือ collections-dead.js ไม่ถูกต้อง");
       process.exit(1);
     }
-    const splitTotal = JSON.parse(am[1]).length + JSON.parse(dm[1]).length;
-    if (splitTotal !== JSON.parse(a).length) {
-      console.error("check: split count (" + splitTotal + ") ไม่ตรงกับ collections-data.js (" + JSON.parse(a).length + ") — รัน node tools/collection_data.js split");
+    const expectedAlive = allArr.filter(isAnyAlive);
+    const expectedDead = allArr.filter(c => !isAnyAlive(c));
+    const expectedDriveDead = allArr.filter(c => c.dead === true).length;
+    const actualAlive = JSON.parse(am[1]);
+    const actualDead = JSON.parse(dm[1]);
+    if (actualAlive.length + actualDead.length !== allArr.length ||
+        JSON.stringify(actualAlive) !== JSON.stringify(expectedAlive) ||
+        JSON.stringify(actualDead) !== JSON.stringify(expectedDead)) {
+      console.error("check: ข้อมูลใน collections-alive.js หรือ collections-dead.js ไม่ตรงกับ collections-data.js — รัน node tools/collection_data.js split");
+      process.exit(1);
+    }
+    const totalMatch = aliveSrc.match(/const COLL_TOTAL_COUNT = (\d+);/);
+    const driveDeadMatch = aliveSrc.match(/const COLL_DRIVE_DEAD_COUNT = (\d+);/);
+    const deadCountMatch = aliveSrc.match(/const COLL_DEAD_COUNT = (\d+);/);
+    if (!totalMatch || Number(totalMatch[1]) !== allArr.length ||
+        !driveDeadMatch || Number(driveDeadMatch[1]) !== expectedDriveDead ||
+        !deadCountMatch || Number(deadCountMatch[1]) !== expectedDead.length) {
+      console.error("check: ตัวนับใน collections-alive.js ไม่ตรงกับ collections-data.js — รัน node tools/collection_data.js split");
       process.exit(1);
     }
   }
-  console.log("check: สองฝั่งตรงกัน (" + JSON.parse(a).length + " รายการ)");
+  console.log("check: สองฝั่งตรงกัน (" + allArr.length + " รายการ)");
 }
 
 const cmd = process.argv[2];

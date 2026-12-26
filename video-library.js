@@ -104,6 +104,12 @@ function createVideoLibraryImpl(app, deps) {
     const ids = loadWatchedVideos();
     const watched = !ids.includes(id);
     lsSet("gdv_watched", JSON.stringify(watched ? ids.concat(id) : ids.filter(x => x !== id)));
+    if (watched) {
+      if (typeof app.clearPersonalDeletion === "function") app.clearPersonalDeletion("watched", id);
+    } else {
+      if (typeof app.recordPersonalDeletion === "function") app.recordPersonalDeletion("watched", id);
+    }
+    if (typeof app.schedulePersonalSyncPush === "function") app.schedulePersonalSyncPush();
     return watched;
   }
 
@@ -195,6 +201,11 @@ function createVideoLibraryImpl(app, deps) {
     } catch (_) { return []; }
   }
 
+  function calcProgressPercent(item) {
+    if (!item || !Number.isFinite(item.duration) || item.duration <= 0) return null;
+    return Math.min(99, Math.max(1, Math.round((item.position / item.duration) * 100)));
+  }
+
   function saveVideoPos() {
     const vidCurrentId = getVidCurrentId();
     if (!vidCurrentId || !app.vidPlayer || (app.vidPlayer.style && app.vidPlayer.style.display === "none")) return;
@@ -218,15 +229,27 @@ function createVideoLibraryImpl(app, deps) {
     const items = loadContinueWatching().filter(x => x.id !== vidCurrentId);
     if (app.vidPlayer.ended) {
       lsRemove("gdv_vpos_" + vidCurrentId);
+      if (typeof app.recordPersonalDeletion === "function") app.recordPersonalDeletion("continueWatching", vidCurrentId);
     } else {
       if (time <= 2) return;
       const position = Math.floor(time);
       lsSet("gdv_vpos_" + vidCurrentId, position);
       const title = (app.vidTitle && app.vidTitle.textContent) || "วิดีโอ";
       const now = (app.Date && typeof app.Date.now === 'function') ? app.Date.now() : (typeof Date !== 'undefined' ? Date.now() : 0);
-      items.unshift({ id: vidCurrentId, name: title, position, updated: now });
+      const rawDur = app.vidPlayer.duration;
+      const duration = Number.isFinite(rawDur) && rawDur > 0 ? Math.floor(rawDur) : 0;
+      const stack = Array.isArray(app.navStack) ? app.navStack : null;
+      const topFolder = stack && stack.length ? stack[stack.length - 1] : null;
+      const rawFolderId = (topFolder && topFolder.id) || app.currentFolderId || null;
+      const folderId = typeof rawFolderId === "string" && /^[\w-]+$/.test(rawFolderId) && rawFolderId.indexOf("__") !== 0 ? rawFolderId : undefined;
+      const entry = { id: vidCurrentId, name: title, position, updated: now };
+      if (duration > 0) entry.duration = duration;
+      if (folderId) entry.folderId = folderId;
+      items.unshift(entry);
+      if (typeof app.clearPersonalDeletion === "function") app.clearPersonalDeletion("continueWatching", vidCurrentId);
     }
     lsSet("gdv_continue", JSON.stringify(items.slice(0, 30)));
+    if (typeof app.schedulePersonalSyncPush === "function") app.schedulePersonalSyncPush();
     if (typeof app.pruneVpos === 'function') app.pruneVpos(100);
   }
 
@@ -295,7 +318,7 @@ function createVideoLibraryImpl(app, deps) {
       button.className = "resume-btn";
       const minutes = Math.floor(item.position / 60);
       const seconds = String(item.position % 60).padStart(2, "0");
-      const progressPercent = Math.min(96, Math.max(8, Math.round((item.position / (item.duration || (item.position + 120))) * 100)));
+      const progressPercent = calcProgressPercent(item);
       const safeName = (item.name || "").replace(/[<>&"]/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[s]));
 
       const cachedThumb = (function () {
@@ -305,12 +328,15 @@ function createVideoLibraryImpl(app, deps) {
       const thumbUrl = cachedThumb || ("https://drive.google.com/thumbnail?id=" + encodeURIComponent(item.id) + "&sz=w320");
       const safeThumbUrl = sanitizeThumbUrl(thumbUrl);
       const safeId = safeDriveId(item.id);
+      const progressTrackHtml = progressPercent !== null
+        ? `<div class="resume-progress-track"><div class="resume-progress-bar" style="width:${progressPercent}%"></div></div>`
+        : "";
 
       button.innerHTML = `
         <div class="resume-thumb-box${cachedThumb ? ' has-thumb' : ''}" aria-hidden="true">
           <img class="resume-thumb-img${cachedThumb ? ' loaded' : ''}" data-thumb-id="${safeId}" src="${safeThumbUrl}" alt="" referrerpolicy="no-referrer" />
           <span class="resume-play-glyph">▶</span>
-          <div class="resume-progress-track"><div class="resume-progress-bar" style="width:${progressPercent}%"></div></div>
+          ${progressTrackHtml}
         </div>
         <div class="resume-info">
           <span class="resume-title" title="${safeName}">${safeName}</span>
@@ -333,6 +359,8 @@ function createVideoLibraryImpl(app, deps) {
         e.stopPropagation();
         lsSet("gdv_continue", JSON.stringify(loadContinueWatching().filter(x => x.id !== item.id)));
         lsRemove("gdv_vpos_" + item.id);
+        if (typeof app.recordPersonalDeletion === "function") app.recordPersonalDeletion("continueWatching", item.id);
+        if (typeof app.schedulePersonalSyncPush === "function") app.schedulePersonalSyncPush();
         renderContinueWatching();
       };
       row.append(button, remove);
@@ -352,7 +380,7 @@ function createVideoLibraryImpl(app, deps) {
     if (!first) { hero.hidden = true; hero.innerHTML = ""; return; }
     const minutes = Math.floor(first.position / 60);
     const seconds = String(first.position % 60).padStart(2, "0");
-    const progressPercent = Math.min(96, Math.max(8, Math.round((first.position / (first.duration || (first.position + 120))) * 100)));
+    const progressPercent = calcProgressPercent(first);
     const safeName = (first.name || "").replace(/[<>&"]/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[s]));
     const cachedThumb = (function () {
       if (typeof app.mediaThumbs !== "undefined" && app.mediaThumbs && app.mediaThumbs[first.id]) return app.mediaThumbs[first.id];
@@ -366,9 +394,12 @@ function createVideoLibraryImpl(app, deps) {
     const thumbBox = doc.createElement("div");
     thumbBox.className = "cw-hero-thumb" + (cachedThumb ? " has-thumb" : "");
     thumbBox.setAttribute("aria-hidden", "true");
+    const heroProgressHtml = progressPercent !== null
+      ? `<div class="cw-hero-progress"><div class="cw-hero-progress-bar" style="width:${progressPercent}%"></div></div>`
+      : "";
     thumbBox.innerHTML = `
       <img class="cw-hero-img${cachedThumb ? ' loaded' : ''}" data-thumb-id="${safeId}" src="${safeThumbUrl}" alt="" referrerpolicy="no-referrer" />
-      <div class="cw-hero-progress"><div class="cw-hero-progress-bar" style="width:${progressPercent}%"></div></div>
+      ${heroProgressHtml}
     `;
     bindThumbImage(thumbBox, ".cw-hero-img", { markParentLoaded: true, fallbackId: safeId });
     const info = doc.createElement("div");
@@ -382,7 +413,9 @@ function createVideoLibraryImpl(app, deps) {
     titleEl.title = first.name || "วิดีโอ";
     const meta = doc.createElement("span");
     meta.className = "cw-hero-meta";
-    meta.textContent = "ดูต่อที่ " + minutes + ":" + seconds + " · ความคืบหน้า " + progressPercent + "%";
+    meta.textContent = progressPercent !== null
+      ? ("ดูต่อที่ " + minutes + ":" + seconds + " · ความคืบหน้า " + progressPercent + "%")
+      : ("ดูต่อที่ " + minutes + ":" + seconds);
     const actions = doc.createElement("div");
     actions.className = "cw-hero-actions";
     const playBtn = doc.createElement("button");
@@ -402,15 +435,22 @@ function createVideoLibraryImpl(app, deps) {
     folderBtn.textContent = "เปิดโฟลเดอร์";
     folderBtn.title = "เปิดโฟลเดอร์แม่ของคลิปนี้ในแอป (มีคลัง) — ถ้าไม่มีจะเปิดหน้าไฟล์บน Google Drive แทน";
     folderBtn.onclick = () => {
-      if (typeof app.openCollectionItemById === "function" && app.openCollectionItemById(first.id)) {
+      const targetId = first.folderId || first.id;
+      if (typeof app.openCollectionItemById === "function" && app.openCollectionItemById(targetId)) {
         return;
       }
       const collApi = win && win.GDVCollectionApi;
-      if (collApi && typeof collApi.openItemById === "function" && collApi.openItemById(first.id)) {
+      if (collApi && typeof collApi.openItemById === "function" && collApi.openItemById(targetId)) {
+        return;
+      }
+      if (first.folderId && typeof app.openFolderById === "function" && app.openFolderById(first.folderId)) {
         return;
       }
       try {
-        if (win && typeof win.open === 'function') win.open("https://drive.google.com/file/d/" + encodeURIComponent(first.id) + "/view", "_blank", "noopener");
+        const fallbackUrl = first.folderId
+          ? "https://drive.google.com/drive/folders/" + encodeURIComponent(first.folderId)
+          : "https://drive.google.com/file/d/" + encodeURIComponent(first.id) + "/view";
+        if (win && typeof win.open === 'function') win.open(fallbackUrl, "_blank", "noopener");
       } catch (_) {}
     };
     actions.append(playBtn, folderBtn);
@@ -437,7 +477,7 @@ function createVideoLibraryImpl(app, deps) {
     items.forEach(function (item) {
       const minutes = Math.floor(item.position / 60);
       const seconds = String(item.position % 60).padStart(2, "0");
-      const progressPercent = Math.min(96, Math.max(8, Math.round((item.position / (item.duration || (item.position + 120))) * 100)));
+      const progressPercent = calcProgressPercent(item);
       const safeName = (item.name || "วิดีโอ").replace(/[<>&"]/g, function (s) { return { "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[s]; });
       const cachedThumb = (function () {
         if (typeof app.mediaThumbs !== "undefined" && app.mediaThumbs && app.mediaThumbs[item.id]) return app.mediaThumbs[item.id];
@@ -448,11 +488,17 @@ function createVideoLibraryImpl(app, deps) {
       card.type = "button";
       card.className = "cw-shelf-card";
       card.title = item.name || "วิดีโอ";
+      const shelfProgressHtml = progressPercent !== null
+        ? '<span class="cw-shelf-progress"><i style="width:' + progressPercent + '%"></i></span>'
+        : "";
+      const shelfMetaText = progressPercent !== null
+        ? ("ดูต่อที่ " + minutes + ":" + seconds + " · " + progressPercent + "%")
+        : ("ดูต่อที่ " + minutes + ":" + seconds);
       card.innerHTML =
         '<img class="cw-shelf-img' + (cachedThumb ? " loaded" : "") + '" src="' + thumbUrl + '" alt="" referrerpolicy="no-referrer" />' +
-        '<span class="cw-shelf-progress"><i style="width:' + progressPercent + '%"></i></span>' +
+        shelfProgressHtml +
         '<span class="cw-shelf-name">' + safeName + '</span>' +
-        '<span class="cw-shelf-meta">ดูต่อที่ ' + minutes + ":" + seconds + " · " + progressPercent + "%</span>";
+        '<span class="cw-shelf-meta">' + shelfMetaText + '</span>';
       bindThumbImage(card, ".cw-shelf-img", { markParentLoaded: false });
       card.onclick = function () {
         if (win && win.closeMyLibraryDrawer) win.closeMyLibraryDrawer();

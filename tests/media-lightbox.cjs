@@ -264,6 +264,32 @@ test('openDocument routes PDFs to the PDF viewer and honours forced Drive previe
   assert.equal(ctx.vidFrame.src,'https://drive.google.com/file/pdf-id/preview');
 });
 
+test('openDocument honors forceDrivePreview and Office docs under key and bearer auth without alt=media fetch', () => {
+  for (const mode of ['key', 'bearer']) {
+    const {ctx,get}=setup();
+    let blobCalls = 0;
+    const fallbacks = [];
+    Object.assign(ctx,{lightbox:get('lightbox'),videoModal:get('videoModal'),vidFrame:get('vidFrame'),vidPlayer:get('vidPlayer'),
+      vidLoading:get('vidLoading'),vidLoadingText:get('vidLoadingText'),vidProgressBar:get('vidProgressBar'),vidTitle:get('vidTitle'),
+      vidOpenTab:get('vidOpenTab'),lbImg:get('lbImg'),mediaSession:1,mediaPreviousOverflow:'',currentMediaIndex:-1,currentMediaKind:'image',vidCurrentId:'old',
+      apiKey:'k',accessToken:'tok',origCacheKey:id=>'/orig/'+id,
+      getBlobCached:()=>{ blobCalls++; return Promise.resolve({}); },
+      closeLightbox(){},closeVideo(){},resetMediaPlayback(){},revokeCurrentDoc(){},
+      authParams:()=>({mode}),
+      fallbackDocIframe:id=>{ fallbacks.push(id); ctx.vidFrame.src='https://drive.google.com/file/d/'+id+'/preview'; }});
+    install(ctx,'openDocument');
+    ctx.openDocument('pdf-99','manual.pdf','application/pdf',true);
+    assert.equal(blobCalls, 0, mode + ': forceDrivePreview must skip getBlobCached');
+    assert.deepEqual(fallbacks, ['pdf-99']);
+    assert.equal(ctx.vidFrame.src, 'https://drive.google.com/file/d/pdf-99/preview');
+
+    ctx.openDocument('docx-1','report.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',false);
+    assert.equal(blobCalls, 0, mode + ': Office docs must skip getBlobCached');
+    assert.deepEqual(fallbacks, ['pdf-99', 'docx-1']);
+    assert.equal(ctx.vidFrame.src, 'https://drive.google.com/file/d/docx-1/preview');
+  }
+});
+
 test('fallbackDocIframe clears loading and PDF state, revokes current doc, and opens Drive preview', () => {
   const {ctx,get}=setup();let resets=0,revokes=0;
   Object.assign(ctx,{vidLoading:get('vidLoading'),vidFrame:get('vidFrame'),resetPdfViewer:()=>resets++,revokeCurrentDoc:()=>revokes++});

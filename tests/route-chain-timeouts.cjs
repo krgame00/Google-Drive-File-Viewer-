@@ -22,9 +22,36 @@ test('TIMEOUTS ladder has frozen, canonical values', () => {
   assert.equal(TIMEOUTS.blobPlaybackMs, 120000);
 });
 
-test('WORKER_URL and EXPECTED_WORKER_REV default constants', () => {
+test('WORKER_URL and EXPECTED_WORKER_REV match cloudflare-drive-worker.mjs', async () => {
+  const { WORKER_REVISION } = await import('../cloudflare-drive-worker.mjs');
   assert.equal(videoApi.WORKER_URL, 'https://google-drive-file-viewer.missnlpp9.workers.dev/');
-  assert.equal(videoApi.EXPECTED_WORKER_REV, '');
+  assert.equal(videoApi.EXPECTED_WORKER_REV, WORKER_REVISION);
+  assert.match(videoApi.EXPECTED_WORKER_REV, /^2026-\d{2}-\d{2}-r\d+$/);
+});
+
+test('warmVideoStream warns once on worker revision mismatch and stays quiet when matching', async () => {
+  const { loadVideoPlayerApi } = require('./helpers/load-video-player-api.cjs');
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    let replyRev = '2026-01-01-r0';
+    const api = loadVideoPlayerApi({
+      accessToken: null,
+      fetch: async () => ({ ok: true, headers: { get: k => k.toLowerCase() === 'x-gdv-worker-rev' ? replyRev : null } })
+    });
+    api.internals.warmVideoStream('rev-mismatch-1');
+    await new Promise(r => setImmediate(r));
+    assert.equal(warnings.length, 1, 'warns on mismatching x-gdv-worker-rev');
+    assert.match(warnings[0], /Worker revision mismatch/);
+
+    replyRev = videoApi.EXPECTED_WORKER_REV;
+    api.internals.warmVideoStream('rev-match-2');
+    await new Promise(r => setImmediate(r));
+    assert.equal(warnings.length, 1, 'no warning when x-gdv-worker-rev matches');
+  } finally {
+    console.warn = origWarn;
+  }
 });
 
 test('route chain applies timeout ladder per playback source route', async () => {
