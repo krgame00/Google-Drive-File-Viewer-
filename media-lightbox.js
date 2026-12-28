@@ -86,8 +86,8 @@
     if (app.lbOrig) { app.lbOrig.disabled = true; app.lbOrig.textContent = "กำลังโหลดต้นฉบับ…"; }
     const auth = app.authParams();
     if (auth.mode === "none") { fallbackImage(id); return; }
-    const url = "https://www.googleapis.com/drive/v3/files/" + id + "?alt=media" +
-      (auth.mode === "key" ? "&key=" + app.apiKey : "");
+    const url = "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(id) + "?alt=media" +
+      (auth.mode === "key" ? "&key=" + encodeURIComponent(app.apiKey) : "");
     const headers = auth.mode === "bearer" ? { Authorization: "Bearer " + app.accessToken } : {};
     app.getBlobCached(app.origCacheKey(id), url, headers, null)
       .then(function (blob) {
@@ -116,8 +116,8 @@
 
   function fallbackImage(id) {
     app.lbImg.onerror = function () { app.showToast("โหลดรูปไม่ได้"); };
-    app.lbImg.src = "https://drive.google.com/uc?export=view&id=" + id +
-      (app.apiKey ? "&key=" + app.apiKey : "");
+    app.lbImg.src = "https://drive.google.com/uc?export=view&id=" + encodeURIComponent(id) +
+      (app.apiKey ? "&key=" + encodeURIComponent(app.apiKey) : "");
   }
 
   function toggleLightboxFullscreen() {
@@ -318,7 +318,7 @@
     app.applyPreviewAspect(id);
     app.fitVideoPreview();
     app.setVideoStatus('preview', 'พรีวิว Google ใช้บัญชีแยกจากเว็บนี้ บนมือถือให้ใช้ปุ่ม “เต็มจอ” ด้านบน · หากขึ้นกำลังประมวลผลหรือดูไม่ได้ กด “โหลดทั้งไฟล์แทน” หรือ “เปิดใน VLC / แอปนอก” ด้านล่าง');
-    app.vidFrame.src = "https://drive.google.com/file/d/" + id + "/preview";
+    app.vidFrame.src = "https://drive.google.com/file/d/" + encodeURIComponent(id) + "/preview";
   }
 
   function resetPdfViewer() {
@@ -632,7 +632,7 @@
     updatePdfNavState();
     updateLbCount();
     if (auth.mode === 'none') { fallbackPdfToDrive(id, name); return; }
-    const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?alt=media' + (auth.mode === 'key' ? '&key=' + app.apiKey : '');
+    const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?alt=media' + (auth.mode === 'key' ? '&key=' + encodeURIComponent(app.apiKey) : '');
     const headers = auth.mode === 'bearer' ? { Authorization: 'Bearer ' + app.accessToken } : {};
     app.getBlobCached(app.origCacheKey(id), url, headers, function (event) {
       if (session !== app.mediaSession || !event.lengthComputable) return;
@@ -679,7 +679,7 @@
     app.currentMediaKind = "pdf";
     doc.body.style.overflow = "hidden";
     app.vidTitle.textContent = name || "เอกสาร";
-    app.vidOpenTab.href = "https://drive.google.com/file/d/" + id + "/view";
+    app.vidOpenTab.href = "https://drive.google.com/file/d/" + encodeURIComponent(id) + "/view";
     app.vidPlayer.pause();
     app.vidPlayer.removeAttribute("src");
     app.vidPlayer.style.display = "none";
@@ -687,8 +687,13 @@
     app.vidFrame.style.display = "block";
     revokeCurrentDoc();
 
-    // ใช้ blob + iframe เปิดเอกสารผ่าน alt=media เฉพาะกรณีไม่ได้บังคับพรีวิวและไม่ใช่ไฟล์ Office/Google Docs
+    // ใช้ blob + iframe เปิดเอกสารผ่าน alt=media เฉพาะกรณีไม่ได้บังคับพรีวิวและไม่ใช่ไฟล์ Office/Google Docs/HTML/SVG
     const normalizedMime = String(mimeType || "").toLowerCase().split(";")[0].trim();
+    const isActiveWebContent =
+      normalizedMime === "text/html" ||
+      normalizedMime === "application/xhtml+xml" ||
+      normalizedMime === "image/svg+xml" ||
+      /\.(?:x?html?|svg)$/i.test(name || "");
     const isOfficeOrGoogleDoc =
       normalizedMime.indexOf("application/vnd.openxmlformats-officedocument.") === 0 ||
       normalizedMime.indexOf("application/vnd.google-apps.") === 0 ||
@@ -697,9 +702,9 @@
       normalizedMime === "application/vnd.ms-powerpoint" ||
       /\.(?:docx?|xlsx?|pptx?)$/i.test(name || "");
     const auth = app.authParams();
-    if (!forceDrivePreview && !isOfficeOrGoogleDoc && auth.mode !== "none") {
-      const url = "https://www.googleapis.com/drive/v3/files/" + id + "?alt=media" +
-        (auth.mode === "key" ? "&key=" + app.apiKey : "");
+    if (!forceDrivePreview && !isOfficeOrGoogleDoc && !isActiveWebContent && auth.mode !== "none") {
+      const url = "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(id) + "?alt=media" +
+        (auth.mode === "key" ? "&key=" + encodeURIComponent(app.apiKey) : "");
       const headers = auth.mode === "bearer" ? { Authorization: "Bearer " + app.accessToken } : {};
       app.vidLoading.classList.add("show");
       app.vidLoadingText.textContent = "กำลังโหลดเอกสาร…";
@@ -732,7 +737,7 @@
     resetPdfViewer();
     app.vidFrame.style.display = "block";
     revokeCurrentDoc();
-    app.vidFrame.src = "https://drive.google.com/file/d/" + id + "/preview";
+    app.vidFrame.src = "https://drive.google.com/file/d/" + encodeURIComponent(id) + "/preview";
   }
 
   app.media = {

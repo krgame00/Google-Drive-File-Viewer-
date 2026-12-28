@@ -551,6 +551,27 @@ test('F-08: saveVideoPos persists real duration/folderId, cwHero shows real % or
 test('F-09: tools/dev_server.js serves valid MIME types and blocks path traversal', async () => {
   assert.equal(resolveSafePath(ROOT, '/../README.md').forbidden, true);
   assert.equal(resolveSafePath(ROOT, '/%E0%A4%A'), null);
+  for (const blocked of [
+    '/.git/config',
+    '/.env',
+    '/.env.local',
+    '/gemini-chatbot/.env',
+    '/index.html.bak',
+    '/scripts/config.local.json',
+    '/foo/../.git/HEAD',
+    '/..\\README.md',
+    '/reports/drive_alive_report.json',
+  ]) {
+    assert.equal(resolveSafePath(ROOT, blocked).forbidden, true, 'expected forbidden: ' + blocked);
+  }
+
+  const startBat = fs.readFileSync(path.join(ROOT, 'start.bat'), 'utf8');
+  const devServerPos = startBat.indexOf('dev_server.js');
+  const httpServerPos = startBat.indexOf('http.server');
+  assert.ok(devServerPos > 0 && httpServerPos > devServerPos, 'start.bat must prefer dev_server.js over python http.server');
+  for (const line of startBat.split(/\r?\n/).filter(l => /http\.server/i.test(l))) {
+    assert.match(line, /--bind\s+127\.0\.0\.1/, 'start.bat http.server must bind 127.0.0.1: ' + line);
+  }
 
   const server = createDevServer(ROOT);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -573,6 +594,10 @@ test('F-09: tools/dev_server.js serves valid MIME types and blocks path traversa
     assert.match(css.type, /^text\/css/);
     const trav = await get('/../README.md');
     assert.equal(trav.status, 403);
+    const gitCfg = await get('/.git/config');
+    assert.equal(gitCfg.status, 403);
+    const envFile = await get('/gemini-chatbot/.env');
+    assert.equal(envFile.status, 403);
   } finally {
     await new Promise(resolve => server.close(resolve));
   }

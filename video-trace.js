@@ -99,10 +99,15 @@ function createVideoTraceImpl(deps) {
     if (!currentId || telemetrySentId === currentId) return;
     telemetrySentId = currentId;
     const DateCtor = typeof deps.Date !== 'undefined' ? deps.Date : Date;
+    let signedIn = false;
+    try {
+      const token = typeof deps.accessToken === 'function' ? deps.accessToken() : deps.accessToken;
+      signedIn = !!token;
+    } catch (_) {}
     const title = (deps.vidTitle && deps.vidTitle.textContent) || '';
     const payload = {
-      fileId: currentId,
-      title: title,
+      fileId: signedIn ? '[redacted]' : currentId,
+      title: signedIn ? '' : title,
       error: String(errorReason || 'playback_failed'),
       detail: String(detail || ''),
       routes: (typeof videoTrace !== 'undefined' ? videoTrace : []).filter(function (ev) {

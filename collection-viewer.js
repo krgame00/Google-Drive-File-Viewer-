@@ -337,7 +337,7 @@
       btn.type="button"; btn.className="filter-chip"+(activeDate===c.value?" active":"");
       btn.dataset.date=c.value;
       var cnt = c.value==="all" ? XBEP_COLLECTION.length : XBEP_COLLECTION.filter(function(x){return (x.date||"ไม่ระบุ")===c.value}).length;
-      btn.innerHTML = '<span>'+c.label+'</span> <span style="opacity:.6">'+cnt+'</span>';
+      btn.innerHTML = '<span>'+recoEsc(c.label)+'</span> <span style="opacity:.6">'+cnt+'</span>';
       btn.addEventListener("click", function(){ activeDate=c.value; localStorage.setItem("gdv_coll_date", activeDate); renderChips(); render(); });
       chipsWrap.appendChild(btn);
     });
@@ -367,7 +367,7 @@
       var btn=document.createElement("button");
       btn.type="button"; btn.className="filter-chip"+(activeQuality===c.value?" active":"");
       btn.dataset.quality=c.value;
-      btn.innerHTML = '<span>'+c.label+'</span> <span style="opacity:.6">'+n+'</span>';
+      btn.innerHTML = '<span>'+recoEsc(c.label)+'</span> <span style="opacity:.6">'+n+'</span>';
       btn.addEventListener("click", function(){
         activeQuality=c.value;
         localStorage.setItem("gdv_coll_quality", activeQuality);
@@ -590,12 +590,16 @@
       var mfBadge = hasMF ? ' <span class="mf-badge">MF</span>' : '';
       var driveAliveLocal = !c.dead;
       var megaAliveLocal = !!c.mega_url && !c.mega_dead;
-      var driveBtn = driveAliveLocal ? '<a class="btn-ghost" href="'+recoEsc(c.url)+'" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;flex:1">Drive ↗</a>' : '';
-      var megaBtn = megaAliveLocal ? '<a class="btn-ghost btn-mega" href="'+recoEsc(c.mega_url)+'" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;flex:1">MEGA ↗</a>' : '';
-      var odBtn = hasOD ? '<a class="btn-ghost btn-od" href="'+recoEsc(c.od_url)+'" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;flex:1">OneDrive ↗</a>' : '';
+      var safeDriveUrl = safeHttpUrl(c.url);
+      var safeMegaUrl = safeHttpUrl(c.mega_url);
+      var safeOdUrl = safeHttpUrl(c.od_url);
+      var safeMfUrl = safeHttpUrl(c.mf_url);
+      var driveBtn = (driveAliveLocal && safeDriveUrl) ? '<a class="btn-ghost" href="'+recoEsc(safeDriveUrl)+'" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;flex:1">Drive ↗</a>' : '';
+      var megaBtn = (megaAliveLocal && safeMegaUrl) ? '<a class="btn-ghost btn-mega" href="'+recoEsc(safeMegaUrl)+'" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;flex:1">MEGA ↗</a>' : '';
+      var odBtn = (hasOD && safeOdUrl) ? '<a class="btn-ghost btn-od" href="'+recoEsc(safeOdUrl)+'" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;flex:1">OneDrive ↗</a>' : '';
       var tagOn = effSq(c);
       var tagBtn = '<button type="button" class="btn-ghost btn-sm" data-tag="'+recoEsc(c.id)+'" title="ติด/ถอดแท็กน้ำพุ่ง" style="'+(tagOn?"border-color:var(--badge-squirt-border);color:var(--badge-squirt-text);background:var(--badge-squirt-bg);":"opacity:.55;")+'">💦</button>';
-      var mfBtn = hasMF ? '<a class="btn-ghost btn-mf" href="'+recoEsc(c.mf_url)+'" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;flex:1">MediaFire ↗</a>' : '';
+      var mfBtn = (hasMF && safeMfUrl) ? '<a class="btn-ghost btn-mf" href="'+recoEsc(safeMfUrl)+'" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;flex:1">MediaFire ↗</a>' : '';
       card.innerHTML =
         '<div class="coll-head"><span class="'+dateCls+'">'+recoEsc(c.date||"-")+'</span><span class="coll-kind '+kindCls+'">'+kindTxt+'</span><span class="coll-dot '+dotCls+'"></span>'+deadBadge+noDateBadge+approxBadge+soloBadge+megaBadge+odBadge+mfBadge+'<span style="margin-left:auto;color:var(--muted-soft);font-size:10px">#'+(XBEP_COLLECTION.indexOf(c)+1)+'</span></div>'+
         '<div class="coll-title" title="'+recoEsc(c.desc)+'">'+recoEsc(c.title)+'</div>'+
@@ -604,12 +608,12 @@
         '<div class="coll-actions">'+
           (driveAliveLocal
             ? '<button type="button" class="btn-primary" data-open="'+recoEsc(c.id)+'" style="flex:1">เปิด</button>'
-            : (megaAliveLocal
-                ? '<a class="btn-primary btn-mirror-primary" href="'+recoEsc(c.mega_url)+'" target="_blank" rel="noopener">เปิด MEGA ↗</a>'
-                : (hasOD
-                    ? '<a class="btn-primary btn-mirror-primary" href="'+recoEsc(c.od_url)+'" target="_blank" rel="noopener">เปิด OneDrive ↗</a>'
-                    : (hasMF
-                        ? '<a class="btn-primary btn-mirror-primary" href="'+recoEsc(c.mf_url)+'" target="_blank" rel="noopener">เปิด MediaFire ↗</a>'
+            : ((megaAliveLocal && safeMegaUrl)
+                ? '<a class="btn-primary btn-mirror-primary" href="'+recoEsc(safeMegaUrl)+'" target="_blank" rel="noopener noreferrer">เปิด MEGA ↗</a>'
+                : ((hasOD && safeOdUrl)
+                    ? '<a class="btn-primary btn-mirror-primary" href="'+recoEsc(safeOdUrl)+'" target="_blank" rel="noopener noreferrer">เปิด OneDrive ↗</a>'
+                    : ((hasMF && safeMfUrl)
+                        ? '<a class="btn-primary btn-mirror-primary" href="'+recoEsc(safeMfUrl)+'" target="_blank" rel="noopener noreferrer">เปิด MediaFire ↗</a>'
                         : '<button type="button" class="btn-primary" data-open="'+recoEsc(c.id)+'" disabled title="ไม่มีลิงก์ที่ใช้งานได้" style="flex:1">ลิงก์เสีย</button>'))))+
           tagBtn+
           '<details class="coll-more"><summary title="ลิงก์สำรองและตรวจสอบลิงก์" aria-label="ตัวเลือกเพิ่มเติม">⋯</summary><div class="coll-more-links">'+driveBtn+megaBtn+odBtn+mfBtn+'</div></details>'+
@@ -818,8 +822,8 @@
   function openRandomItem(pick) {
     if(pick.dead) {
       recordRandomVisit(pick.id);
-      var alt=(pick.mega_url&&!pick.mega_dead) ? pick.mega_url : (pick.od_url||pick.mf_url);
-      if(alt) window.open(alt,'_blank','noopener');
+      var alt=safeHttpUrl((pick.mega_url&&!pick.mega_dead) ? pick.mega_url : (pick.od_url||pick.mf_url));
+      if(alt) window.open(alt,'_blank','noopener,noreferrer');
     } else openCollectionItem(pick);
   }
   // สุ่มได้เฉพาะไฟล์ที่เปิดในแอปได้จริง — ไฟล์อื่นจะโดนเด้งไปหน้าดาวน์โหลดของ Drive (แท็บใหม่) แล้วผู้ใช้อ่านเป็น "สุ่มไม่เปลี่ยนหน้า"
@@ -922,6 +926,7 @@
   recoMaybeAutoReset();
 
   function recoEsc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(ch){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]; }); }
+  function safeHttpUrl(u){ var s=String(u==null?"":u).trim(); return /^https?:\/\//i.test(s) ? s : ""; }
 
   function saveRecoState(){
     appApi.lsSet(RECO_SEEN_LS, JSON.stringify(Array.from(recoSeen).slice(-400)));
@@ -963,8 +968,9 @@
     if(auth.mode==="none"){ const e=new Error("ต้องลงชื่อเข้าใช้หรือใส่ API Key ก่อน"); e.kind="needauth"; throw e; }
     let collected=[], pageToken=null;
     while(true){
+      var safeFolderId = String(folderId || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
       let url="https://www.googleapis.com/drive/v3/files?q="+
-        encodeURIComponent("'"+folderId+"' in parents and trashed=false and mimeType contains 'video/'")+
+        encodeURIComponent("'"+safeFolderId+"' in parents and trashed=false and mimeType contains 'video/'")+
         "&orderBy=name&pageSize=200&fields=files(id,name,mimeType,size,thumbnailLink,videoMediaMetadata(width,height)),nextPageToken";
       if(pageToken) url+="&pageToken="+encodeURIComponent(pageToken);
       if(auth.mode==="key"&&appApi.apiKey) url+="&key="+encodeURIComponent(appApi.apiKey);
@@ -991,8 +997,9 @@
   function recoRenderPick(){
     if(!recoBody) return;
     const v=recoCurrent.video, c=recoCurrent.folder;
-    const thumb=v.thumbnailLink
-      ?'<div class="reco-media"><img class="reco-thumb" src="'+recoEsc(v.thumbnailLink)+'" alt="" referrerpolicy="no-referrer"></div>'
+    const safeThumb=safeHttpUrl(v.thumbnailLink);
+    const thumb=safeThumb
+      ?'<div class="reco-media"><img class="reco-thumb" src="'+recoEsc(safeThumb)+'" alt="" referrerpolicy="no-referrer"></div>'
       :'<div class="reco-media reco-media-empty"></div>';
     recoBody.innerHTML=thumb+
       '<div class="reco-name">'+recoEsc(v.name)+'</div>'+

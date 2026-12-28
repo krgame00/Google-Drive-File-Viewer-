@@ -27,6 +27,13 @@ const MIME_TYPES = Object.freeze({
   '.pdf': 'application/pdf',
 });
 
+const BLOCKED_TOP_DIRS = new Set([
+  'gemini-chatbot',
+  'scripts',
+  'reports',
+  'driveviewer-portable',
+]);
+
 function resolveSafePath(rootDir, rawUrl) {
   const base = path.resolve(rootDir);
   const urlPart = String(rawUrl || '/').split('?')[0].split('#')[0];
@@ -37,9 +44,24 @@ function resolveSafePath(rootDir, rawUrl) {
     return null;
   }
   const rel = decoded === '/' ? '/index.html' : decoded;
-  if (!rel.startsWith('/') || rel.includes('\0')) return { forbidden: true };
+  if (!rel.startsWith('/') || rel.includes('\0') || rel.includes('\\')) return { forbidden: true };
   const resolved = path.resolve(base, '.' + rel);
   if (resolved !== base && !resolved.startsWith(base + path.sep)) {
+    return { forbidden: true };
+  }
+  const relFromBase = path.relative(base, resolved);
+  if (!relFromBase || relFromBase.startsWith('..') || path.isAbsolute(relFromBase)) {
+    return { forbidden: true };
+  }
+  const segments = relFromBase.split(/[\\/]+/).filter(Boolean);
+  if (!segments.length) return { forbidden: true };
+  if (segments.some(seg => seg.startsWith('.'))) {
+    return { forbidden: true };
+  }
+  if (BLOCKED_TOP_DIRS.has(segments[0].toLowerCase())) {
+    return { forbidden: true };
+  }
+  if (path.basename(resolved).toLowerCase().endsWith('.bak')) {
     return { forbidden: true };
   }
   return { filePath: resolved };

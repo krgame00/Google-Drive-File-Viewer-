@@ -193,4 +193,128 @@ test('CSP meta, zero inline event handlers, and SHA-pinned GitHub Actions are en
   }
   const testsYml = fs.readFileSync(path.join(rootDir, '.github/workflows/tests.yml'), 'utf8');
   assert.match(testsYml, /node\s+tools\/health_check\.js/, 'tests.yml must run node tools/health_check.js');
+
+  const gitignore = fs.readFileSync(path.join(rootDir, '.gitignore'), 'utf8').split(/\r?\n/).map(l => l.trim());
+  assert.ok(gitignore.includes('.env'), '.gitignore must ignore .env');
+  assert.ok(gitignore.includes('.env.*'), '.gitignore must ignore .env.*');
+});
+
+test('SF-06: drive-explorer rejects non-https avatar, encodes dl-btn IDs with noopener, and escapes Drive q=', () => {
+  const { loadDriveExplorerApi } = require('./helpers/load-drive-explorer-api.cjs');
+  const userInfo = makeMockEl('div');
+  const authBtnText = makeMockEl('span');
+  const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const api = loadDriveExplorerApi({
+    userInfo,
+    authBtnText,
+    userProfile: { picture: 'javascript:alert(1)', name: 'Alice', email: 'a@example.test' },
+    escapeHtml: esc,
+    escapeAttr: esc,
+    lsGet: () => null,
+    lsSet: () => {}
+  });
+  api.refreshAuthUI(true);
+  assert.equal(userInfo.innerHTML.includes('<img'), false, 'non-https profile picture must be omitted');
+  assert.equal(userInfo.innerHTML.includes('javascript:'), false);
+
+  const api2 = loadDriveExplorerApi({
+    userInfo,
+    authBtnText,
+    userProfile: { picture: 'https://lh3.googleusercontent.com/a.jpg', name: 'Alice', email: 'a@example.test' },
+    escapeHtml: esc,
+    escapeAttr: esc,
+    lsGet: () => null,
+    lsSet: () => {}
+  });
+  api2.refreshAuthUI(true);
+  assert.ok(userInfo.innerHTML.includes('src="https://lh3.googleusercontent.com/a.jpg"'));
+  assert.ok(userInfo.innerHTML.includes('referrerpolicy="no-referrer"'));
+
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rootDir = path.resolve(__dirname, '..');
+  const explorerSrc = fs.readFileSync(path.join(rootDir, 'drive-explorer.js'), 'utf8');
+  assert.ok(explorerSrc.includes('encodeURIComponent(id), "_blank", "noopener,noreferrer"'), 'dl-btn must encode id and pass noopener,noreferrer');
+  assert.ok(explorerSrc.includes("const safeFolderId = String(folderId || \"\").replace(/\\\\/g, \"\\\\\\\\\").replace(/'/g, \"\\\\'\");"), 'listFolder must escape folderId in Drive q=');
+  assert.ok(explorerSrc.includes('"&key=" + encodeURIComponent(app.apiKey)'), 'listFolder must encode apiKey');
+
+  const collSrc = fs.readFileSync(path.join(rootDir, 'collection-viewer.js'), 'utf8');
+  assert.ok(collSrc.includes("btn.innerHTML = '<span>'+recoEsc(c.label)+'</span>"), 'collection-viewer chips must escape c.label');
+  assert.ok(collSrc.includes('function safeHttpUrl(u)'), 'collection-viewer must define safeHttpUrl');
+  assert.ok(collSrc.includes("window.open(alt,'_blank','noopener,noreferrer')"), 'openRandomItem must pass noopener,noreferrer');
+  assert.ok(collSrc.includes("var safeFolderId = String(folderId || \"\").replace(/\\\\/g, \"\\\\\\\\\").replace(/'/g, \"\\\\'\");"), 'recoListVideos must escape folderId');
+
+  const videoSrc = fs.readFileSync(path.join(rootDir, 'video-player.js'), 'utf8');
+  assert.ok(videoSrc.includes('"https://drive.google.com/file/d/" + encodeURIComponent(id) + "/view"'), 'openVideo must encode id in vidOpenTab.href');
+  assert.ok(videoSrc.includes('"https://drive.google.com/file/d/" + encodeURIComponent(id) + "/preview"'), 'enterPreview must encode id in vidFrame.src');
+});
+
+test('SF-06: media-lightbox encodes IDs and routes HTML/SVG away from same-origin blob iframe', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const src = fs.readFileSync(path.resolve(__dirname, '..', 'media-lightbox.js'), 'utf8');
+
+  function makeApp() {
+    const els = {
+      lbImg: Object.assign(makeMockEl('img'), { dataset: {}, style: {} }),
+      lbOrig: Object.assign(makeMockEl('button'), { style: {}, classList: { add() {}, remove() {} } }),
+      vidFrame: Object.assign(makeMockEl('iframe'), { src: '', style: {} }),
+      vidPlayer: Object.assign(makeMockEl('video'), { style: {}, pause() {}, removeAttribute() {} }),
+      vidLoading: Object.assign(makeMockEl('div'), { classList: { add() {}, remove() {} } }),
+      vidLoadingText: makeMockEl('span'),
+      vidProgressBar: { style: {} },
+      vidTitle: makeMockEl('div'),
+      vidOpenTab: { href: '' },
+      lightbox: Object.assign(makeMockEl('div'), { classList: { contains: () => false, add() {}, remove() {} }, removeAttribute() {} }),
+      videoModal: Object.assign(makeMockEl('div'), { classList: { contains: () => false, add() {}, remove() {} }, removeAttribute() {} }),
+    };
+    const app = Object.assign({
+      apiKey: 'k&x=1',
+      accessToken: 'tok',
+      mediaSession: 1,
+      media: null,
+      document: { body: { style: {} }, getElementById: (id) => els[id] || null },
+      window: {},
+      URL: { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} },
+      authParams: () => ({ mode: 'key' }),
+      origCacheKey: (id) => '/gdv/orig/' + id,
+      showToast: () => {},
+      closeVideo: () => {},
+      resetMediaPlayback: () => {},
+      getBlobCached: () => Promise.resolve({}),
+    }, els);
+    return app;
+  }
+
+  const app = makeApp();
+  let capturedUrl = '';
+  const fallbacks = [];
+  app.getBlobCached = (_key, url) => { capturedUrl = url; return Promise.resolve({}); };
+  const ctx = { window: { GDVLightboxApi: app }, document: app.document, URL: app.URL, console, setTimeout, clearTimeout, Date };
+  vm.runInNewContext(src, ctx);
+
+  app.lbImg.dataset.fid = 'a&b/c';
+  app.media.loadOriginalImage('a&b/c');
+  assert.ok(capturedUrl.includes('files/a%26b%2Fc?alt=media&key=k%26x%3D1'), 'loadOriginalImage must encode id and apiKey');
+
+  app.media.fallbackImage('a&b/c');
+  assert.equal(app.lbImg.src, 'https://drive.google.com/uc?export=view&id=a%26b%2Fc&key=k%26x%3D1');
+
+  app.media.fallbackDocIframe('a&b/c');
+  assert.equal(app.vidFrame.src, 'https://drive.google.com/file/d/a%26b%2Fc/preview');
+
+  capturedUrl = '';
+  app.media.openDocument('html-1', 'evil.html', 'text/html', false);
+  assert.equal(capturedUrl, '', 'HTML documents must not fetch into same-origin blob iframe');
+  assert.equal(app.vidFrame.src, 'https://drive.google.com/file/d/html-1/preview');
+
+  app.media.openDocument('svg-1', 'icon.svg', 'image/svg+xml', false);
+  assert.equal(capturedUrl, '', 'SVG documents must not fetch into same-origin blob iframe');
+  assert.equal(app.vidFrame.src, 'https://drive.google.com/file/d/svg-1/preview');
+
+  app.media.openDocument('txt-1', 'notes.txt', 'text/plain', false);
+  assert.ok(capturedUrl.includes('files/txt-1?alt=media&key=k%26x%3D1'), 'non-active text docs keep existing blob preview path');
+  assert.equal(app.vidOpenTab.href, 'https://drive.google.com/file/d/txt-1/view');
+  void fallbacks;
 });

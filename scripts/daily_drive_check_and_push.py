@@ -122,20 +122,39 @@ if data_modified:
     if NO_PUSH:
         print("Dry run / --no-push requested. Skipping git commit & push.")
     else:
-        run_proc(["git", "add", "collections-data.js", "collections-alive.js", "collections-dead.js", "reports/drive_alive_report.json", "collections_merged.json", "index.html"])
+        a = run_proc(["git", "add", "collections-data.js", "collections-alive.js", "collections-dead.js", "reports/drive_alive_report.json", "collections_merged.json", "index.html"])
+        if a.stderr:
+            print(a.stderr, file=sys.stderr)
+        if a.returncode != 0:
+            print(f"ERROR: git add failed with returncode {a.returncode}", file=sys.stderr)
+            sys.exit(a.returncode)
         msg = f"chore: daily Drive alive {alive}/{len(coll)} (dead {dead})"
         c = run_proc(["git", "commit", "-m", msg])
         print(c.stdout)
         if c.stderr:
             print(c.stderr, file=sys.stderr)
-        run_proc(["git", "pull", "--rebase", "origin", "main"])
-        p = run_proc(["git", "push", "origin", "HEAD:main"])
-        print(p.stdout)
-        if p.stderr:
-            print(p.stderr, file=sys.stderr)
-        if p.returncode != 0:
-            print(f"ERROR: git push failed with returncode {p.returncode}", file=sys.stderr)
-            sys.exit(p.returncode)
+        if c.returncode != 0:
+            combined_out = ((c.stdout or "") + "\n" + (c.stderr or "")).lower()
+            if "nothing to commit" in combined_out:
+                print("Nothing to commit after git add. Skipping push.")
+            else:
+                print(f"ERROR: git commit failed with returncode {c.returncode}", file=sys.stderr)
+                sys.exit(c.returncode)
+        else:
+            rb = run_proc(["git", "pull", "--rebase", "origin", "main"])
+            print(rb.stdout)
+            if rb.stderr:
+                print(rb.stderr, file=sys.stderr)
+            if rb.returncode != 0:
+                print(f"ERROR: git pull --rebase failed with returncode {rb.returncode}", file=sys.stderr)
+                sys.exit(rb.returncode)
+            p = run_proc(["git", "push", "origin", "HEAD:main"])
+            print(p.stdout)
+            if p.stderr:
+                print(p.stderr, file=sys.stderr)
+            if p.returncode != 0:
+                print(f"ERROR: git push failed with returncode {p.returncode}", file=sys.stderr)
+                sys.exit(p.returncode)
 else:
     print("No link status or collection changes to push.")
 

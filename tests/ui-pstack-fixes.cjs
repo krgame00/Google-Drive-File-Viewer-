@@ -105,7 +105,8 @@ test('video-player.js wires #vidCount clip counter, #vidSpeed toggle, and S / J 
 test('collection-viewer.js wires in-player quick-tag shortcut (KeyT / Shift+KeyT), ⋯ popover, and recoEsc escaping', () => {
   const src = fs.readFileSync(path.join(rootDir, 'collection-viewer.js'), 'utf8');
   for (const expr of [
-    'recoEsc(c.url)', 'recoEsc(c.mega_url)', 'recoEsc(c.od_url)', 'recoEsc(c.mf_url)',
+    'safeHttpUrl(c.url)', 'safeHttpUrl(c.mega_url)', 'safeHttpUrl(c.od_url)', 'safeHttpUrl(c.mf_url)',
+    'recoEsc(safeDriveUrl)', 'recoEsc(safeMegaUrl)', 'recoEsc(safeOdUrl)', 'recoEsc(safeMfUrl)',
     'recoEsc(c.title)', 'recoEsc(c.desc)', 'recoEsc(c.id)',
     'window.GDVCollectionTag', 'ev.code === "KeyT"', 'ev.shiftKey && window.GDVVideo'
   ]) {

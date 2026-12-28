@@ -172,6 +172,7 @@ function createVideoCenter(app) {
 
   const trace = createVideoTrace(Object.assign({}, app, {
     WORKER_URL,
+    accessToken: () => (typeof app.accessToken === 'function' ? app.accessToken() : app.accessToken),
     getVidCurrentId: () => vidCurrentId,
     vidCurrentId: () => vidCurrentId
   }));
@@ -612,7 +613,7 @@ function createVideoCenter(app) {
 
                     app.vidTitle.textContent = name || "วิดีโอ";
 
-              app.vidOpenTab.href = "https://drive.google.com/file/d/" + id + "/view";
+              app.vidOpenTab.href = "https://drive.google.com/file/d/" + encodeURIComponent(id) + "/view";
 
               app.vidPlayer.style.display = "none";
 
@@ -1659,7 +1660,7 @@ function createVideoCenter(app) {
     if (app.vidFrame) {
       app.vidFrame.setAttribute('data-video-preview', 'true');
       app.vidFrame.style.display = "block";
-      app.vidFrame.src = "https://drive.google.com/file/d/" + id + "/preview";
+      app.vidFrame.src = "https://drive.google.com/file/d/" + encodeURIComponent(id) + "/preview";
     }
     applyPreviewAspect(id);
     fitVideoPreview();

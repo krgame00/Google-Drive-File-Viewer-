@@ -566,8 +566,12 @@
       function refreshAuthUI(signedIn) {
         const doc = app.document || (typeof document !== "undefined" ? document : null);
         if (signedIn && app.userProfile) {
+          const rawPic = String(app.userProfile.picture || "").trim();
+          const picHtml = /^https:\/\//i.test(rawPic)
+            ? '<img src="' + app.escapeAttr(rawPic) + '" alt="" referrerpolicy="no-referrer" />'
+            : '';
           app.userInfo.innerHTML =
-            '<img src="' + app.escapeAttr(app.userProfile.picture) + '" alt="" />' +
+            picHtml +
             '<div class="user-text">' +
               '<div class="user-name">' + app.escapeHtml(app.userProfile.name || "ผู้ใช้") + '</div>' +
               '<div class="user-email">' + app.escapeHtml(app.userProfile.email || "") + '</div>' +
@@ -952,7 +956,8 @@
           let collected = [];
           let pageToken = null;
           let maxItems = Infinity;
-          let query = "'" + folderId + "' in parents and trashed=false";
+          const safeFolderId = String(folderId || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+          let query = "'" + safeFolderId + "' in parents and trashed=false";
           let orderBy = "folder,name";
 
           if (folderId === "__MY_DRIVE__") {
@@ -975,7 +980,7 @@
             orderBy = "folder,name";
             maxItems = 500;
           } else if (isSharedDrive) {
-            const sdId = folderId.slice("__SHARED_DRIVE__:".length).trim().replace(/'/g, "\\'");
+            const sdId = folderId.slice("__SHARED_DRIVE__:".length).trim().replace(/\\/g, "\\\\").replace(/'/g, "\\'");
             query = "'" + sdId + "' in parents and trashed=false";
             orderBy = "folder,name";
           }
@@ -991,7 +996,7 @@
               (isSharedDrive ? ("&corpora=drive&driveId=" + encodeURIComponent(folderId.slice("__SHARED_DRIVE__:".length).trim())) : "") +
               "&fields=files(id,name,mimeType,thumbnailLink,iconLink,modifiedTime,viewedByMeTime,size,videoMediaMetadata(width,height)),nextPageToken";
             if (pageToken) url += "&pageToken=" + encodeURIComponent(pageToken);
-            if (auth.mode === "key") url += "&key=" + app.apiKey;
+            if (auth.mode === "key") url += "&key=" + encodeURIComponent(app.apiKey);
 
             const res = await fetchFn(url, { headers: auth.headers || {}, signal: controller.signal });
             if (!res.ok) {
@@ -1442,9 +1447,9 @@
               const id = btn.dataset.dlId;
               const kind = btn.dataset.dlKind;
               if (kind === "folder") {
-                if (win && win.open) win.open("https://drive.google.com/drive/folders/" + id, "_blank");
+                if (win && win.open) win.open("https://drive.google.com/drive/folders/" + encodeURIComponent(id), "_blank", "noopener,noreferrer");
               } else {
-                if (win && win.open) win.open("https://drive.google.com/uc?export=download&id=" + id, "_blank");
+                if (win && win.open) win.open("https://drive.google.com/uc?export=download&id=" + encodeURIComponent(id), "_blank", "noopener,noreferrer");
               }
             });
           });
@@ -1728,7 +1733,13 @@
         } else if (kind === "image") {
           app.openLightbox(id);
         } else if (kind === "video") {
-          const clickedCard = doc.querySelector('.file-card[data-id="' + id + '"]');
+          let clickedCard = null;
+          if (doc && typeof doc.querySelector === "function") {
+            try {
+              const safeSelId = String(id || "").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+              clickedCard = doc.querySelector('.file-card[data-id="' + safeSelId + '"]');
+            } catch (_) { clickedCard = null; }
+          }
           const clickedThumb = clickedCard ? clickedCard.querySelector(".thumb-img")?.src : null;
           if (clickedThumb) {
             if (ls) { try { ls.setItem("gdv_thumb_" + id, clickedThumb); } catch (_) {} }

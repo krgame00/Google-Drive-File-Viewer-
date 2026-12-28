@@ -7,10 +7,12 @@
 ดับเบิลคลิก `start.bat` หรือรันจากโฟลเดอร์โปรเจกต์:
 
 ```powershell
-py -m http.server 8000
+node tools/dev_server.js 8000
+# หรือกรณีไม่มี Node.js (ผูกเฉพาะเครื่องตัวเอง)
+py -m http.server 8000 --bind 127.0.0.1
 ```
 
-เปิด http://localhost:8000/index.html ใช้ HTTP สำหรับ Service Worker; การเปิด `index.html` แบบ `file://` ใช้สตรีมผ่าน Service Worker ไม่ได้
+เปิด http://127.0.0.1:8000/index.html ใช้ HTTP สำหรับ Service Worker; การเปิด `index.html` แบบ `file://` ใช้สตรีมผ่าน Service Worker ไม่ได้
 
 ## โครงสร้าง
 
