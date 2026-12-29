@@ -1,11 +1,15 @@
 import importlib.util
 import json
 import pathlib
+import subprocess
+import sys
+import tempfile
 import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "checks" / "tag_content_from_filenames.py"
+TAG_CATS_SCRIPT = ROOT / "tools" / "tag_categories.py"
 MERGED_JSON = ROOT / "collections_merged.json"
 
 
@@ -100,6 +104,53 @@ class TagContentTests(unittest.TestCase):
         for it in files:
             self.assertIn("game", it.get("content", []), f"alive single file missing game tag: {it.get('id')}")
             self.assertEqual(it.get("content_primary"), "game")
+        for it in alive:
+            self.assertIsInstance(it.get("size"), int, f"alive item missing int size: {it.get('id')}")
+            self.assertGreater(it["size"], 0, f"alive item size must be > 0: {it.get('id')}")
+
+    def test_tag_categories_merges_and_preserves_size(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            tools_dir = root / "tools"
+            reports_dir = root / "reports"
+            tools_dir.mkdir()
+            reports_dir.mkdir()
+            script = tools_dir / "tag_categories.py"
+            script.write_text(TAG_CATS_SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+
+            records = [
+                {"id": "a1", "title": "Alive", "kind": "folder", "dead": False, "size": 100},
+                {"id": "d1", "title": "Dead", "kind": "folder", "dead": True, "size": 555},
+            ]
+            data_js = root / "collections-data.js"
+            data_js.write_text(
+                "const XBEP_COLLECTION = " + json.dumps(records, ensure_ascii=False) + ";\n",
+                encoding="utf-8",
+            )
+            meta_json = reports_dir / "media_meta.json"
+            meta_json.write_text(
+                json.dumps({"items": {"a1": {"bytes": 987654, "video_count": 1, "file_count": 1, "max_height": 1080}}}),
+                encoding="utf-8",
+            )
+
+            # With media_meta.json: updates a1 size, preserves d1 size
+            res = subprocess.run([sys.executable, str(script)], cwd=root, capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            raw = data_js.read_text(encoding="utf-8")
+            updated = json.loads(raw[raw.index("["):raw.rindex(";")])
+            by_id = {x["id"]: x for x in updated}
+            self.assertEqual(by_id["a1"]["size"], 987654)
+            self.assertEqual(by_id["d1"]["size"], 555)
+
+            # Without media_meta.json: preserves both existing sizes
+            meta_json.unlink()
+            res2 = subprocess.run([sys.executable, str(script)], cwd=root, capture_output=True, text=True, check=False)
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+            raw2 = data_js.read_text(encoding="utf-8")
+            updated2 = json.loads(raw2[raw2.index("["):raw2.rindex(";")])
+            by_id2 = {x["id"]: x for x in updated2}
+            self.assertEqual(by_id2["a1"]["size"], 987654)
+            self.assertEqual(by_id2["d1"]["size"], 555)
 
 
 if __name__ == "__main__":

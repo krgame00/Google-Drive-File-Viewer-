@@ -91,7 +91,7 @@
 
   let q = "";
   let sortMode = localStorage.getItem("gdv_coll_sort") || "newest";
-  if(!["newest","oldest","name","quality"].includes(sortMode)) sortMode="newest";
+  if(!["newest","oldest","name","quality","size-desc","size-asc"].includes(sortMode)) sortMode="newest";
   const sortEl=document.getElementById("collSort");
   sortEl.value=sortMode;
   sortEl.addEventListener("change",function(){sortMode=sortEl.value;localStorage.setItem("gdv_coll_sort",sortMode);collPage=1;localStorage.setItem("gdv_coll_page","1");render();});
@@ -572,7 +572,22 @@
       var base=cats.includes("uh4k")?4:cats.includes("hd1080")?3:cats.includes("hd720")?2:cats.includes("sd")?1:0;
       return base+(cats.includes("long60m")?0.5:0);
     }
-    filtered.sort(function(a,b){if(sortMode==="name") return (a.drive_name||a.title||"").localeCompare(b.drive_name||b.title||"","th",{numeric:true});var td=sourceTier(b)-sourceTier(a);if(td && activeSource==="all") return td;if(sortMode==="quality"){var qd=qualityRank(b)-qualityRank(a);if(qd) return qd;}var ad=dateKey(a.date),bd=dateKey(b.date);if(!ad || !bd) return ad ? -1 : bd ? 1 : 0;return sortMode==="oldest" ? ad-bd : bd-ad;});
+    function cmpSize(a,b,asc){
+      var sa=Number(a&&a.size), sb=Number(b&&b.size);
+      var ha=Number.isFinite(sa)&&sa>0, hb=Number.isFinite(sb)&&sb>0;
+      if(ha!==hb) return ha ? -1 : 1;
+      if(!ha) return 0;
+      return asc ? sa-sb : sb-sa;
+    }
+    function fmtCollSize(bytes){
+      var n=Number(bytes);
+      if(!Number.isFinite(n)||n<=0) return "";
+      if(n<1024) return n+" B";
+      if(n<1024*1024) return (n/1024).toFixed(1)+" KB";
+      if(n<1024*1024*1024) return (n/1024/1024).toFixed(1)+" MB";
+      return (n/1024/1024/1024).toFixed(1)+" GB";
+    }
+    filtered.sort(function(a,b){if(sortMode==="name") return (a.drive_name||a.title||"").localeCompare(b.drive_name||b.title||"","th",{numeric:true});var td=sourceTier(b)-sourceTier(a);if(td && activeSource==="all") return td;if(sortMode==="quality"){var qd=qualityRank(b)-qualityRank(a);if(qd) return qd;}if(sortMode==="size-desc"||sortMode==="size-asc"){var szd=cmpSize(a,b,sortMode==="size-asc");if(szd) return szd;}var ad=dateKey(a.date),bd=dateKey(b.date);if(!ad || !bd) return ad ? -1 : bd ? 1 : 0;return sortMode==="oldest" ? ad-bd : bd-ad;});
     grid.innerHTML="";
 
     var totalDisplayCount = (typeof COLL_TOTAL_COUNT === "number") ? COLL_TOTAL_COUNT : XBEP_COLLECTION.length;
@@ -648,11 +663,12 @@
       var tagOn = effSq(c);
       var tagBtn = '<button type="button" class="btn-ghost btn-sm" data-tag="'+recoEsc(c.id)+'" title="ติด/ถอดแท็กน้ำพุ่ง" style="'+(tagOn?"border-color:var(--badge-squirt-border);color:var(--badge-squirt-text);background:var(--badge-squirt-bg);":"opacity:.55;")+'">💦</button>';
       var mfBtn = (hasMF && safeMfUrl) ? '<a class="btn-ghost btn-mf" href="'+recoEsc(safeMfUrl)+'" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;flex:1">MediaFire ↗</a>' : '';
+      var sizeBadge = (Number(c.size) > 0) ? '<span class="source-status coll-size-badge">💾 ' + fmtCollSize(c.size) + '</span>' : '';
       card.innerHTML =
         '<div class="coll-head"><span class="'+dateCls+'">'+recoEsc(c.date||"-")+'</span><span class="coll-kind '+kindCls+'">'+kindTxt+'</span><span class="coll-dot '+dotCls+'"></span>'+deadBadge+noDateBadge+approxBadge+soloBadge+megaBadge+odBadge+mfBadge+'<span style="margin-left:auto;color:var(--muted-soft);font-size:10px">#'+(XBEP_COLLECTION.indexOf(c)+1)+'</span></div>'+
         '<div class="coll-title" title="'+recoEsc(c.desc)+'">'+recoEsc(c.title)+'</div>'+
         (driveNameTxt && driveNameTxt!=="มืด" ? '<div class="coll-id">'+recoEsc(driveNameTxt)+'</div>' : '')+
-        '<div class="coll-status">' + statusBadge('Drive', c.dead) + (c.mega_url ? statusBadge('MEGA', c.mega_dead) : '') + '</div>' +
+        '<div class="coll-status">' + statusBadge('Drive', c.dead) + (c.mega_url ? statusBadge('MEGA', c.mega_dead) : '') + sizeBadge + '</div>' +
         '<div class="coll-actions">'+
           (driveAliveLocal
             ? '<button type="button" class="btn-primary" data-open="'+recoEsc(c.id)+'" style="flex:1">เปิด</button>'

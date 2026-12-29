@@ -326,11 +326,16 @@ def main() -> int:
     samples: dict[str, dict] = {}
 
     for item in items:
+        item_id = str(item.get("id") or "")
+        if media:
+            stat = media.get(item_id)
+            if stat and not stat.get("errors") and int(stat.get("bytes") or 0) > 0:
+                item["size"] = int(stat["bytes"])
         cats = tag(item, media)
         existing = set(item.get("category") or [])
         if preserve_media or (
                 media and not args.allow_media_reset
-                and str(item.get("id") or "") not in media):
+                and item_id not in media):
             cats.extend(c for c in CATEGORY_ORDER
                         if c in media_keys and c in existing and c not in cats)
         # assign last so the keys land at the end of the object, not mid-dict

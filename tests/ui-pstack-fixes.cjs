@@ -404,3 +404,30 @@ test('collection-viewer.js includes game content chip inside CONTENT_CHIPS', () 
   const src = fs.readFileSync(path.join(rootDir, 'collection-viewer.js'), 'utf8');
   assert.match(src, /const CONTENT_CHIPS\s*=\s*\[[\s\S]*?\{value:"game",\s*label:"เกม"\}/);
 });
+
+test('size sorting keeps unknown sizes last, formats card size badges, and bumps cache buster', () => {
+  const vm = require('node:vm');
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const src = fs.readFileSync(path.join(rootDir, 'collection-viewer.js'), 'utf8');
+  assert.ok(html.includes('<option value="size-desc">ขนาดไฟล์ (ใหญ่→เล็ก)</option>'));
+  assert.ok(html.includes('<option value="size-asc">ขนาดไฟล์ (เล็ก→ใหญ่)</option>'));
+  assert.ok(html.includes('collections-alive.js?v=20261229-r3'));
+  assert.ok(html.includes('collection-viewer.js?v=20261229-r2'));
+
+  const cmpStart = src.indexOf('function cmpSize(');
+  const fmtStart = src.indexOf('function fmtCollSize(');
+  const sortLine = src.indexOf('filtered.sort(', fmtStart);
+  assert.ok(cmpStart >= 0 && fmtStart > cmpStart && sortLine > fmtStart, 'cmpSize and fmtCollSize must exist');
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(src.slice(cmpStart, sortLine), ctx);
+
+  const sample = [{ id: 'big', size: 36725311307 }, { id: 'none', size: null }, { id: 'small', size: 71532734 }, { id: 'zero', size: 0 }];
+  const desc = sample.slice().sort((a, b) => ctx.cmpSize(a, b, false)).map(x => x.id);
+  const asc = sample.slice().sort((a, b) => ctx.cmpSize(a, b, true)).map(x => x.id);
+  assert.deepEqual(desc.slice(0, 2), ['big', 'small'], 'size-desc places known sizes largest first before unknown');
+  assert.deepEqual(asc.slice(0, 2), ['small', 'big'], 'size-asc places known sizes smallest first before unknown');
+  assert.equal(ctx.fmtCollSize(71532734), '68.2 MB');
+  assert.equal(ctx.fmtCollSize(36725311307), '34.2 GB');
+  assert.ok(src.includes('coll-size-badge'), 'collection cards render size badge');
+});

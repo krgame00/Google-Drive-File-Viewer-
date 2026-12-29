@@ -5,7 +5,7 @@
 
 อัปเดตอัตโนมัติจากฐานข้อมูล ZCode ทุกครั้งที่ AI ตอบจบรอบ (ใหม่→เก่า, สูงสุด 120 รายการ) — แชตไหนหายจาก UI ให้ยก session id ในรายการนี้ให้ AI เพื่อกู้คืนเนื้อหาเต็มจากฐานข้อมูล
 
-- 29 ธ.ค. 19:42 · `12488fd4` · "ทดสอบ" · ✅ · ↳ "3"
+- 29 ธ.ค. 21:22 · `12488fd4` · "ทดสอบ" · ✅ · ↳ "ทำถึ"
 - 21 พ.ย. 18:54 · `f990abef` · "อ่าน ZCODE-WORKING-NOTES.md ก่อนทำงาน" · ✅ · ↳ "push"
 - 9 พ.ย. 00:43 · `b8ce9235` · "ออกแบบ UI ใหม่ทั้งหมดให้ดู" · ✅ · ↳ "ลองออกแบบ ui ใหม่ทั้งหมดมาให้ผมดูหน่อย ผมอยากลองดู"
 - 8 พ.ย. 23:22 · `6b41960c` · "ห้ามอ่านไฟล์ audit-4-video-playing.png" · ⚠️ · ↳ "ไปทำงานจากที่ผมทำไว้ /poteto-mode ตรวจระบบทั้งหมดของเว็บบน production หลังการเปลี่ยนแปลง 2 วันนี้ (https://krgame00.github.io/Google-Drive-…"
@@ -15,6 +15,19 @@
 - 8 พ.ย. 21:44 · `96aa56e6` · "แก้ปัญหา pstack-poteto-help หมุนนานไม่โหลด" · ⚠️ · ↳ "/poteto-mode ตรวจระบบทั้งหมดของเว็บบน production หลังการเปลี่ยนแปลง 2 วันนี้ (https://krgame00.github.io/Google-Drive-File-Viewer-/) — โหมด…"
 - 7 พ.ย. 00:16 · `56eb1c14` · "สอบถามวิธี git push" · ⚠️ · ↳ "เล่นไม่ได้เลย มันหมุนนานมาก"
 <!-- session-index:auto:end -->
+## เรียงตามขนาดไฟล์ (ใหญ่→เล็ก / เล็ก→ใหญ่) — 2026-12-29
+
+### Status: เพิ่มตัวเลือกจัดเรียงตามขนาดไฟล์ (`size-desc` / `size-asc`), แสดงป้ายขนาดบนการ์ด, ผสาน `size` ถาวรใน `tools/tag_categories.py`, และ bump cache busters เป็น `collections-alive.js?v=20261229-r3` + `collection-viewer.js?v=20261229-r2`
+
+- **ที่มา:** ผู้ใช้ขอ "เรียงตามขนาดใหญ่ไปเล็ก หรือเล็กไปใหญ่" พร้อมกับงานแยกประเภทเนื้อหา
+- **collections-data.js:** ผสาน `bytes` จาก `reports/media_meta.json` เข้าไปเป็นฟิลด์ `size` (หน่วย: ไบต์) ของ 44 รายการที่ยังไม่ตาย
+- **collection-viewer.js:** เพิ่ม `cmpSize()` (ให้รายการที่มีขนาดจริงมาก่อนเสมอ และดันรายการไม่ทราบขนาด/0 ไปท้ายสุดทั้ง `size-desc` และ `size-asc`) และ `fmtCollSize()` แสดงป้าย `💾 <size>` บน `.coll-status` ของการ์ด
+- **tools/tag_categories.py:** ผสาน `bytes` จาก `reports/media_meta.json` เป็น `item["size"]` เมื่อมี cache และไม่ติด error พร้อมคงค่า `size` เดิมไว้เมื่อไม่มี cache (เช่น บน CI)
+- **index.html:** เพิ่ม `<option value="size-desc">ขนาดไฟล์ (ใหญ่→เล็ก)</option>` และ `<option value="size-asc">ขนาดไฟล์ (เล็ก→ใหญ่)</option>` ใน dropdown เรียงตาม พร้อม bump `collections-alive.js?v=20261229-r3` และ `collection-viewer.js?v=20261229-r2`
+- **การทดสอบ:** `node --test tests/*.cjs` 302/302 PASS; Python tests 14/14 PASS; `node tools/collection_data.js check` ตรงกัน 335 รายการ; `node tools/health_check.js` ผ่านครบ
+
+- **หมายเหตุ:** รายการที่ยังไม่ตายครบทั้ง 44 รายการ (31 โฟลเดอร์ + 13 ไฟล์เดี่ยว) มีฟิลด์ `size` เป็นจำนวนเต็ม (ไบต์) ครบทั้งหมด ช่วงขนาดอยู่ที่ `68.2 MB` (`71,532,734` ไบต์, อีเวนต์ #157) ถึง `34.2 GB` (`36,725,311,307` ไบต์, อีเวนต์ #30) ส่วนรายการ mirror-only/dead ไม่มีข้อมูลขนาดและจะถูกจัดไว้ท้ายสุดเสมอเมื่อเรียงตามขนาด
+
 ## จัดประเภทเนื้อหาวิดีโอ + ชิปกรองประเภทในคลัง — 2026-12-29
 
 ### Status: 31 alive folders + 13 alive single files tagged, content chips (including เกม 13) verified live in browser, suite 301/301 + 13/13 Python PASS
