@@ -1,5 +1,10 @@
 // Public files only. Never forward an account token or Google cookies.
-export const WORKER_REVISION = '2026-12-22-r4';
+export const WORKER_REVISION = '2026-12-29-r5';
+const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+const DEFAULT_AUTH_RATE_LIMIT_MAX = 30;
+const DEFAULT_AUTH_RATE_LIMIT_WINDOW_MS = 60000;
+const DEFAULT_AUTH_MAX_BYTES = 4096;
+const AUTH_PATHS = new Set(['/auth/status', '/auth/exchange', '/auth/refresh', '/auth/revoke']);
 export const DEFAULT_ALLOWED_ORIGINS = [
   'https://krgame00.github.io',
   'http://localhost',
@@ -89,15 +94,16 @@ async function deriveSessionKey(secret) {
   const digest = await wc.subtle.digest('SHA-256', new TextEncoder().encode('gdv-session-v1:' + secret));
   return wc.subtle.importKey('raw', digest, {name: 'AES-GCM'}, false, ['encrypt', 'decrypt']);
 }
-async function sealSessionToken(refreshToken, secret) {
+async function sealSessionToken(refreshToken, secret, origin = '', now = Date.now) {
   const wc = await getWebCrypto();
   const key = await deriveSessionKey(secret);
   const iv = wc.getRandomValues(new Uint8Array(12));
-  const plain = new TextEncoder().encode(JSON.stringify({rt: refreshToken, iat: Date.now()}));
-  const cipher = new Uint8Array(await wc.subtle.encrypt({name: 'AES-GCM', iv}, key, plain));
+  const aad = new TextEncoder().encode('gdv1:' + String(origin || ''));
+  const plain = new TextEncoder().encode(JSON.stringify({rt: refreshToken, iat: now()}));
+  const cipher = new Uint8Array(await wc.subtle.encrypt({name: 'AES-GCM', iv, additionalData: aad}, key, plain));
   return 'gdv1.' + toBase64Url(iv) + '.' + toBase64Url(cipher);
 }
-async function unsealSessionToken(token, secret) {
+async function unsealSessionToken(token, secret, origin = '', maxAgeMs = SESSION_MAX_AGE_MS, now = Date.now) {
   if (typeof token !== 'string' || !token.startsWith('gdv1.')) return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
@@ -106,9 +112,14 @@ async function unsealSessionToken(token, secret) {
     const key = await deriveSessionKey(secret);
     const iv = fromBase64Url(parts[1]);
     const cipher = fromBase64Url(parts[2]);
-    const plain = await wc.subtle.decrypt({name: 'AES-GCM', iv}, key, cipher);
+    const aad = new TextEncoder().encode('gdv1:' + String(origin || ''));
+    const plain = await wc.subtle.decrypt({name: 'AES-GCM', iv, additionalData: aad}, key, cipher);
     const parsed = JSON.parse(new TextDecoder().decode(plain));
-    return parsed && typeof parsed.rt === 'string' && parsed.rt.length ? parsed.rt : null;
+    if (!parsed || typeof parsed.rt !== 'string' || !parsed.rt.length) return null;
+    if (!Number.isFinite(parsed.iat) || parsed.iat <= 0) return null;
+    const age = now() - parsed.iat;
+    if (age < -60000 || age > maxAgeMs) return null;
+    return parsed.rt;
   } catch (_) {
     return null;
   }
@@ -127,20 +138,72 @@ async function timingSafeTokenEqual(a, b) {
   for (let i = 0; i < ba.length; i++) diff |= ba[i] ^ bb[i];
   return diff === 0;
 }
-async function handleAuth(request, env, fetchImpl, allowedOrigins = DEFAULT_ALLOWED_ORIGINS) {
+function checkAuthRateLimit(request, state) {
+  const now = state.now();
+  const windowMs = state.rateLimitWindowMs;
+  const maxRequests = state.rateLimitMax;
+  if (state.rateLimits.size > 500) {
+    for (const [key, entry] of state.rateLimits) {
+      if (now >= entry.resetAt) state.rateLimits.delete(key);
+    }
+    while (state.rateLimits.size > 500) {
+      state.rateLimits.delete(state.rateLimits.keys().next().value);
+    }
+  }
+  const clientKey = request.headers.get('CF-Connecting-IP') || 'anon';
+  let bucket = state.rateLimits.get(clientKey);
+  if (!bucket || now >= bucket.resetAt) {
+    bucket = {count: 0, resetAt: now + windowMs};
+    state.rateLimits.set(clientKey, bucket);
+  }
+  bucket.count += 1;
+  if (bucket.count > maxRequests) {
+    return Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+  }
+  return 0;
+}
+async function handleAuth(request, env, fetchImpl, allowedOrigins = DEFAULT_ALLOWED_ORIGINS, authState = null, origin = '') {
   if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: BASE_CORS});
-  if (request.method !== 'POST') return privateJsonError(405, 'methodNotAllowed');
+  const pathname = new URL(request.url).pathname;
   const clientId = env && env.GOOGLE_CLIENT_ID;
   const clientSecret = env && env.GOOGLE_CLIENT_SECRET;
   const sealSecret = env && env.SESSION_SECRET;
-  if (!clientId || !clientSecret || !sealSecret) return privateJsonError(503, 'authNotConfigured');
+  const configured = Boolean(clientId && clientSecret && sealSecret);
+  if (pathname === '/auth/status') {
+    if (request.method !== 'GET') return privateJsonError(405, 'methodNotAllowed');
+    return privateJson(200, {ok: true, configured, revision: WORKER_REVISION});
+  }
+  if (!AUTH_PATHS.has(pathname)) return privateJsonError(404, 'unknownAuthEndpoint');
+  if (request.method !== 'POST') return privateJsonError(405, 'methodNotAllowed');
+  const state = authState || {
+    rateLimits: new Map(),
+    rateLimitMax: DEFAULT_AUTH_RATE_LIMIT_MAX,
+    rateLimitWindowMs: DEFAULT_AUTH_RATE_LIMIT_WINDOW_MS,
+    maxBytes: DEFAULT_AUTH_MAX_BYTES,
+    sessionMaxAgeMs: SESSION_MAX_AGE_MS,
+    now: Date.now,
+  };
+  const retryAfterSec = checkAuthRateLimit(request, state);
+  if (retryAfterSec > 0) {
+    return privateJsonError(429, 'rateLimited', {'Retry-After': String(retryAfterSec)});
+  }
+  if (!configured) return privateJsonError(503, 'authNotConfigured');
+  const declaredLength = request.headers.get('Content-Length');
+  if (declaredLength !== null && Number.isFinite(Number(declaredLength)) && Number(declaredLength) > state.maxBytes) {
+    return privateJsonError(413, 'payloadTooLarge');
+  }
+  let raw = '';
+  try { raw = await request.text(); } catch (_) { return privateJsonError(400, 'malformedJson'); }
+  if (new TextEncoder().encode(raw).byteLength > state.maxBytes) {
+    return privateJsonError(413, 'payloadTooLarge');
+  }
   let body = null;
-  try { body = await request.json(); } catch (_) { return privateJsonError(400, 'malformedJson'); }
-  const pathname = new URL(request.url).pathname;
+  try { body = JSON.parse(raw); } catch (_) { return privateJsonError(400, 'malformedJson'); }
 
-  if (pathname.endsWith('/auth/exchange')) {
+  if (pathname === '/auth/exchange') {
     const code = body && typeof body.code === 'string' ? body.code.trim() : '';
     const redirectUri = body && typeof body.redirectUri === 'string' && body.redirectUri.trim() ? body.redirectUri.trim() : 'postmessage';
+    const rawVerifier = body && body.codeVerifier;
     if (!code) return privateJsonError(400, 'missingAuthCode');
     if (!isRedirectUriAllowed(redirectUri, allowedOrigins)) return privateJsonError(400, 'invalidRedirectUri');
     const params = new URLSearchParams({
@@ -150,6 +213,12 @@ async function handleAuth(request, env, fetchImpl, allowedOrigins = DEFAULT_ALLO
       redirect_uri: redirectUri,
       grant_type: 'authorization_code',
     });
+    if (rawVerifier !== undefined && rawVerifier !== null && rawVerifier !== '') {
+      if (typeof rawVerifier !== 'string' || !/^[A-Za-z0-9._~-]{43,128}$/.test(rawVerifier)) {
+        return privateJsonError(400, 'invalidCodeVerifier');
+      }
+      params.set('code_verifier', rawVerifier);
+    }
     const tokenRes = await fetchImpl('https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: {'Content-Type': 'application/x-www-form-urlencoded'},
@@ -159,7 +228,7 @@ async function handleAuth(request, env, fetchImpl, allowedOrigins = DEFAULT_ALLO
     if (!tokenRes.ok || !data.access_token) {
       return privateJsonError(tokenRes.status === 400 ? 401 : 502, data.error || 'tokenExchangeFailed');
     }
-    const sessionToken = data.refresh_token ? await sealSessionToken(data.refresh_token, sealSecret) : null;
+    const sessionToken = data.refresh_token ? await sealSessionToken(data.refresh_token, sealSecret, origin, state.now) : null;
     return privateJson(200, {
       ok: true,
       access_token: data.access_token,
@@ -168,8 +237,8 @@ async function handleAuth(request, env, fetchImpl, allowedOrigins = DEFAULT_ALLO
     });
   }
 
-  if (pathname.endsWith('/auth/refresh')) {
-    const refreshToken = await unsealSessionToken(body && body.sessionToken, sealSecret);
+  if (pathname === '/auth/refresh') {
+    const refreshToken = await unsealSessionToken(body && body.sessionToken, sealSecret, origin, state.sessionMaxAgeMs, state.now);
     if (!refreshToken) return privateJsonError(401, 'invalidSession');
     const params = new URLSearchParams({
       refresh_token: refreshToken,
@@ -186,14 +255,17 @@ async function handleAuth(request, env, fetchImpl, allowedOrigins = DEFAULT_ALLO
     if (!tokenRes.ok || !data.access_token) {
       return privateJsonError(tokenRes.status === 400 || tokenRes.status === 401 ? 401 : 502, data.error || 'tokenRefreshFailed');
     }
-    const nextSession = data.refresh_token ? await sealSessionToken(data.refresh_token, sealSecret) : undefined;
-    const out = {ok: true, access_token: data.access_token, expires_in: Number(data.expires_in) || 3600};
-    if (nextSession) out.sessionToken = nextSession;
-    return privateJson(200, out);
+    const nextSession = await sealSessionToken(data.refresh_token || refreshToken, sealSecret, origin, state.now);
+    return privateJson(200, {
+      ok: true,
+      access_token: data.access_token,
+      expires_in: Number(data.expires_in) || 3600,
+      sessionToken: nextSession,
+    });
   }
 
-  if (pathname.endsWith('/auth/revoke')) {
-    const refreshToken = await unsealSessionToken(body && body.sessionToken, sealSecret);
+  if (pathname === '/auth/revoke') {
+    const refreshToken = await unsealSessionToken(body && body.sessionToken, sealSecret, origin, Infinity, state.now);
     if (refreshToken) {
       await fetchImpl('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(refreshToken), {method: 'POST'}).catch(() => {});
     }
@@ -475,7 +547,6 @@ function checkTelemetryRateLimit(request, state) {
     }
   }
   const clientKey = request.headers.get('CF-Connecting-IP')
-    || request.headers.get('X-Forwarded-For')
     || request.headers.get('Origin')
     || 'anon';
   let bucket = state.rateLimits.get(clientKey);
@@ -518,13 +589,23 @@ async function handleTelemetry(request, env, state) {
     let body = null;
     try { body = JSON.parse(raw); } catch (_) { return privateJsonError(400, 'malformedJson'); }
     if (!body || typeof body !== 'object') return privateJsonError(400, 'invalidTelemetryPayload');
+    const safeRoutes = Array.isArray(body.routes)
+      ? body.routes
+          .filter(r => r && typeof r === 'object' && !Array.isArray(r))
+          .slice(0, 12)
+          .map(r => ({
+            t: Number.isFinite(Number(r.t)) ? Number(r.t) : 0,
+            e: String(r.e || '').slice(0, 24),
+            d: String(r.d || '').slice(0, 220),
+          }))
+      : [];
     const entry = {
       receivedAt: new Date().toISOString(),
       fileId: String(body.fileId || '').slice(0, 100),
       title: String(body.title || '').slice(0, 200),
       error: String(body.error || '').slice(0, 200),
       detail: String(body.detail || '').slice(0, 200),
-      routes: Array.isArray(body.routes) ? body.routes.slice(0, 12) : [],
+      routes: safeRoutes,
       env: String(body.env || '').slice(0, 300),
       timestamp: String(body.timestamp || '').slice(0, 40)
     };
@@ -572,6 +653,14 @@ async function handleTelemetry(request, env, state) {
 }
 
 export function createDriveWorker(fetchImpl = fetch, options = {}) {
+  const authState = {
+    rateLimits: new Map(),
+    rateLimitMax: Number(options.authRateLimitMax) > 0 ? Number(options.authRateLimitMax) : DEFAULT_AUTH_RATE_LIMIT_MAX,
+    rateLimitWindowMs: Number(options.authRateLimitWindowMs) > 0 ? Number(options.authRateLimitWindowMs) : DEFAULT_AUTH_RATE_LIMIT_WINDOW_MS,
+    maxBytes: Number(options.authMaxBytes) > 0 ? Number(options.authMaxBytes) : DEFAULT_AUTH_MAX_BYTES,
+    sessionMaxAgeMs: Number(options.sessionMaxAgeMs) > 0 ? Number(options.sessionMaxAgeMs) : SESSION_MAX_AGE_MS,
+    now: typeof options.now === 'function' ? options.now : Date.now,
+  };
   const telemetryState = {
     recentTelemetry: [],
     rateLimits: new Map(),
@@ -597,12 +686,12 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
     if (options && 'cache' in options) return options.cache;
     return (typeof caches !== 'undefined' && caches && caches.default) ? caches.default : null;
   };
-  async function handleRequest(request, env, ctx, allowedOrigins = DEFAULT_ALLOWED_ORIGINS) {
+  async function handleRequest(request, env, ctx, allowedOrigins = DEFAULT_ALLOWED_ORIGINS, origin = '') {
     const url = new URL(request.url);
-    if (url.pathname.includes('/auth/')) {
-      return handleAuth(request, env, fetchImpl, allowedOrigins);
+    if (AUTH_PATHS.has(url.pathname)) {
+      return handleAuth(request, env, fetchImpl, allowedOrigins, authState, origin);
     }
-    if (url.pathname === '/telemetry' || url.pathname.endsWith('/telemetry') || url.searchParams.has('telemetry')) {
+    if (url.pathname === '/telemetry') {
       return handleTelemetry(request, env, telemetryState);
     }
     if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
@@ -781,8 +870,8 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
     const origin = request.headers.get('Origin');
     const allowedOrigins = parseAllowedOrigins((env && env.ALLOWED_ORIGINS) || options.allowedOrigins);
     const url = new URL(request.url);
-    const isAuthPath = url.pathname.includes('/auth/');
-    const isTelemetryPath = url.pathname === '/telemetry' || url.pathname.endsWith('/telemetry') || url.searchParams.has('telemetry');
+    const isAuthPath = AUTH_PATHS.has(url.pathname);
+    const isTelemetryPath = url.pathname === '/telemetry';
     const requiresOrigin = isAuthPath || (isTelemetryPath && request.method !== 'GET');
     if (requiresOrigin ? (!origin || !isOriginAllowed(origin, allowedOrigins)) : (origin && !isOriginAllowed(origin, allowedOrigins))) {
       return new Response(JSON.stringify({error: 'forbiddenOrigin'}), {
@@ -790,7 +879,7 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
         headers: {...BASE_CORS, 'Vary': 'Origin', 'Content-Type': 'application/json; charset=utf-8'},
       });
     }
-    const response = await handleRequest(request, env, ctx, allowedOrigins);
+    const response = await handleRequest(request, env, ctx, allowedOrigins, origin || '');
     return applyOriginCors(response, origin);
   }};
 }

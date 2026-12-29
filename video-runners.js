@@ -22,7 +22,7 @@ const TIMEOUTS = Object.freeze({
 });
 
 const WORKER_URL = 'https://google-drive-file-viewer.missnlpp9.workers.dev/';
-const EXPECTED_WORKER_REV = '2026-12-22-r4';
+const EXPECTED_WORKER_REV = '2026-12-29-r5';
 
 // Live scope: test stubs (deps) win, then module fallbacks, then globals.
 function createScope(deps, fallbacks) {

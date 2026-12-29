@@ -670,3 +670,152 @@ test('concurrent streaming keeps per-file read-ahead prefetch isolated across fi
     'fileA chunk 1 must be served from its preserved prefetch without an extra upstream fetch'
   );
 });
+
+test('Worker /auth/status, PKCE codeVerifier, Origin AAD binding, sliding TTL, body cap, rate limit, exact routing, and telemetry route sanitization', async () => {
+  const {createDriveWorker, WORKER_REVISION} = await worker;
+  let fakeNow = 1700000000000;
+  let lastTokenBody = '';
+  const app = createDriveWorker(async (url, opts) => {
+    if (String(url).includes('/token')) {
+      lastTokenBody = String(opts && opts.body || '');
+      const params = new URLSearchParams(lastTokenBody);
+      if (params.get('grant_type') === 'authorization_code') {
+        return new Response(JSON.stringify({access_token: 'pkce_acc_1', expires_in: 3600, refresh_token: 'pkce_rt_1'}), {
+          status: 200, headers: {'Content-Type': 'application/json'},
+        });
+      }
+      if (params.get('grant_type') === 'refresh_token') {
+        return new Response(JSON.stringify({access_token: 'pkce_acc_2', expires_in: 3600}), {
+          status: 200, headers: {'Content-Type': 'application/json'},
+        });
+      }
+    }
+    return new Response('', {status: 200});
+  }, {
+    now: () => fakeNow,
+    sessionMaxAgeMs: 10000,
+    authMaxBytes: 4096,
+    authRateLimitMax: 20,
+    authRateLimitWindowMs: 60000,
+  });
+
+  const env = {GOOGLE_CLIENT_ID: 'cid-1', GOOGLE_CLIENT_SECRET: 'sec-1', SESSION_SECRET: 'sess-secret-1'};
+  const originProd = 'https://krgame00.github.io';
+  const originLocal = 'http://localhost:8000';
+
+  // /auth/status configured vs unconfigured + origin check
+  const statusNoOrigin = await app.fetch(new Request('https://worker.test/auth/status'), env);
+  assert.equal(statusNoOrigin.status, 403);
+  const statusUnconf = await app.fetch(new Request('https://worker.test/auth/status', {headers: {Origin: originProd}}), {});
+  assert.equal(statusUnconf.status, 200);
+  assert.deepEqual(await statusUnconf.json(), {ok: true, configured: false, revision: WORKER_REVISION});
+  const statusConf = await app.fetch(new Request('https://worker.test/auth/status', {headers: {Origin: originProd}}), env);
+  assert.equal(statusConf.status, 200);
+  assert.deepEqual(await statusConf.json(), {ok: true, configured: true, revision: WORKER_REVISION});
+
+  // Exact routing: /x/auth/exchange and /?telemetry must not reach auth or telemetry handlers
+  const spoofAuthPath = await app.fetch(new Request('https://worker.test/x/auth/exchange', {method: 'POST', headers: {Origin: originProd}}), env);
+  assert.equal(spoofAuthPath.status, 405, 'non-exact auth path must fall through to media handler');
+  const spoofTelemetryQuery = await app.fetch(new Request('https://worker.test/?telemetry=1', {method: 'POST', headers: {Origin: originProd}}), env);
+  assert.equal(spoofTelemetryQuery.status, 405, 'query param ?telemetry must not route to telemetry handler');
+
+  // Invalid PKCE codeVerifier rejected before calling Google
+  const badVerifierRes = await app.fetch(new Request('https://worker.test/auth/exchange', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: originProd, 'CF-Connecting-IP': '10.0.0.1'},
+    body: JSON.stringify({code: 'c1', redirectUri: originProd + '/app/', codeVerifier: 'short'}),
+  }), env);
+  assert.equal(badVerifierRes.status, 400);
+  assert.equal((await badVerifierRes.json()).error, 'invalidCodeVerifier');
+
+  // Valid PKCE codeVerifier forwarded to Google as code_verifier
+  const validVerifier = 'a'.repeat(43);
+  const exRes = await app.fetch(new Request('https://worker.test/auth/exchange', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: originProd, 'CF-Connecting-IP': '10.0.0.1'},
+    body: JSON.stringify({code: 'c2', redirectUri: originProd + '/app/', codeVerifier: validVerifier}),
+  }), env);
+  assert.equal(exRes.status, 200);
+  assert.equal(new URLSearchParams(lastTokenBody).get('code_verifier'), validVerifier);
+  const exData = await exRes.json();
+  assert.match(exData.sessionToken, /^gdv1\./);
+
+  // Origin AAD binding: token sealed for originProd fails when replayed from originLocal
+  const wrongOriginRes = await app.fetch(new Request('https://worker.test/auth/refresh', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: originLocal, 'CF-Connecting-IP': '10.0.0.2'},
+    body: JSON.stringify({sessionToken: exData.sessionToken}),
+  }), env);
+  assert.equal(wrongOriginRes.status, 401);
+  assert.equal((await wrongOriginRes.json()).error, 'invalidSession');
+
+  // Sliding TTL: refreshing within TTL returns a fresh sessionToken that stays valid past original expiry
+  fakeNow += 6000;
+  const refRes = await app.fetch(new Request('https://worker.test/auth/refresh', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: originProd, 'CF-Connecting-IP': '10.0.0.1'},
+    body: JSON.stringify({sessionToken: exData.sessionToken}),
+  }), env);
+  assert.equal(refRes.status, 200);
+  const refData = await refRes.json();
+  assert.match(refData.sessionToken, /^gdv1\./);
+  assert.notEqual(refData.sessionToken, exData.sessionToken);
+
+  fakeNow += 6000; // original token is now 12s old (> 10s TTL), refreshed token is only 6s old
+  const expiredRes = await app.fetch(new Request('https://worker.test/auth/refresh', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: originProd, 'CF-Connecting-IP': '10.0.0.1'},
+    body: JSON.stringify({sessionToken: exData.sessionToken}),
+  }), env);
+  assert.equal(expiredRes.status, 401);
+
+  const renewedRes = await app.fetch(new Request('https://worker.test/auth/refresh', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: originProd, 'CF-Connecting-IP': '10.0.0.1'},
+    body: JSON.stringify({sessionToken: refData.sessionToken}),
+  }), env);
+  assert.equal(renewedRes.status, 200);
+
+  // Oversized /auth/* body rejected with 413
+  const bigAuthRes = await app.fetch(new Request('https://worker.test/auth/refresh', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: originProd, 'CF-Connecting-IP': '10.0.0.3'},
+    body: JSON.stringify({sessionToken: 'x'.repeat(5000)}),
+  }), env);
+  assert.equal(bigAuthRes.status, 413);
+  assert.equal((await bigAuthRes.json()).error, 'payloadTooLarge');
+
+  // Auth rate limit returns 429 with Retry-After
+  const limitedApp = createDriveWorker(async () => new Response('', {status: 200}), {
+    now: () => fakeNow, authRateLimitMax: 2, authRateLimitWindowMs: 60000,
+  });
+  for (let i = 0; i < 2; i++) {
+    await limitedApp.fetch(new Request('https://worker.test/auth/revoke', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', Origin: originProd, 'CF-Connecting-IP': '9.9.9.9'},
+      body: JSON.stringify({sessionToken: 'bad'}),
+    }), env);
+  }
+  const rlRes = await limitedApp.fetch(new Request('https://worker.test/auth/revoke', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: originProd, 'CF-Connecting-IP': '9.9.9.9'},
+    body: JSON.stringify({sessionToken: 'bad'}),
+  }), env);
+  assert.equal(rlRes.status, 429);
+  assert.ok(Number(rlRes.headers.get('Retry-After')) >= 1);
+
+  // Telemetry sanitizes routes array entries (drops primitives/nulls, truncates fields)
+  const adminEnv = {TELEMETRY_ADMIN_TOKEN: 'admin-tok-san'};
+  const telPost = await app.fetch(new Request('https://worker.test/telemetry', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: originProd, 'CF-Connecting-IP': '10.0.0.4'},
+    body: JSON.stringify({fileId: 'f-san', routes: ['bad-str', null, {t: 1.5, e: 'e'.repeat(40), d: 'd'.repeat(300), extra: 1}]}),
+  }), adminEnv);
+  assert.equal(telPost.status, 200);
+  const telGet = await app.fetch(new Request('https://worker.test/telemetry', {headers: {'X-GDV-Telemetry-Token': 'admin-tok-san'}}), adminEnv);
+  const telData = await telGet.json();
+  assert.equal(telData.reports[0].routes.length, 1);
+  assert.deepEqual(Object.keys(telData.reports[0].routes[0]).sort(), ['d', 'e', 't']);
+  assert.equal(telData.reports[0].routes[0].e.length, 24);
+  assert.equal(telData.reports[0].routes[0].d.length, 220);
+});

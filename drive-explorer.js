@@ -219,6 +219,153 @@
       const WORKER_RETRY_MAX_MS = 300000;
       let workerRefreshTimer = null;
       let workerRefreshFailures = 0;
+      let workerAuthReadyPromise = null;
+      let authVisibilityHooked = false;
+
+      function base64UrlEncode(bytes) {
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      }
+
+      function checkWorkerAuthReady(force) {
+        const fetchFn = app.fetch || (typeof fetch === 'function' ? fetch : null);
+        if (typeof fetchFn !== 'function') return Promise.resolve(false);
+        if (!force && workerAuthReadyPromise) return workerAuthReadyPromise;
+        const setTimer = app.setTimeout || setTimeout;
+        const clearTimer = app.clearTimeout || clearTimeout;
+        const AbortCtrl = app.AbortController || (typeof AbortController === 'function' ? AbortController : null);
+        const controller = AbortCtrl ? new AbortCtrl() : null;
+        let timer = null;
+        if (controller) {
+          timer = setTimer(function () { try { controller.abort(); } catch (_) {} }, 2500);
+        }
+        workerAuthReadyPromise = fetchFn(WORKER_AUTH_BASE + '/auth/status', {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller ? controller.signal : undefined
+        }).then(function (res) {
+          if (!res || !res.ok) return false;
+          return res.json().then(function (data) {
+            return !!(data && data.configured === true);
+          }).catch(function () { return false; });
+        }).catch(function () {
+          return false;
+        }).then(function (ok) {
+          if (timer) clearTimer(timer);
+          return ok;
+        });
+        return workerAuthReadyPromise;
+      }
+
+      async function buildAuthCodeUrl(opts) {
+        const loc = app.location || (typeof location !== 'undefined' ? location : null);
+        if (!app.clientId || !loc || !loc.origin || !loc.pathname) return null;
+        const cryptoApi = app.crypto || (typeof crypto !== 'undefined' ? crypto : null);
+        if (!cryptoApi || typeof cryptoApi.getRandomValues !== 'function' || !cryptoApi.subtle || typeof cryptoApi.subtle.digest !== 'function') {
+          return null;
+        }
+        const verifierBytes = new Uint8Array(32);
+        cryptoApi.getRandomValues(verifierBytes);
+        const codeVerifier = base64UrlEncode(verifierBytes);
+        const digest = new Uint8Array(await cryptoApi.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier)));
+        const codeChallenge = base64UrlEncode(digest);
+        const stateBytes = new Uint8Array(16);
+        cryptoApi.getRandomValues(stateBytes);
+        const state = Array.from(stateBytes).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+        const redirectUri = loc.origin + loc.pathname;
+        const prompt = (opts && opts.prompt) ? String(opts.prompt) : 'consent';
+        authSessionSetFlag('gdv_pkce_state', state);
+        authSessionSetFlag('gdv_pkce_verifier', codeVerifier);
+        authSessionSetFlag('gdv_pkce_hash', loc.hash || '');
+        authSessionSetFlag('gdv_pkce_redirect', redirectUri);
+        return 'https://accounts.google.com/o/oauth2/v2/auth?response_type=code' +
+          '&access_type=offline' +
+          '&prompt=' + encodeURIComponent(prompt) +
+          '&include_granted_scopes=true' +
+          '&client_id=' + encodeURIComponent(app.clientId) +
+          '&redirect_uri=' + encodeURIComponent(redirectUri) +
+          '&scope=' + encodeURIComponent(AUTH_SCOPE) +
+          '&state=' + encodeURIComponent(state) +
+          '&code_challenge=' + encodeURIComponent(codeChallenge) +
+          '&code_challenge_method=S256';
+      }
+
+      function consumeAuthCodeCallback() {
+        const loc = app.location || (typeof location !== 'undefined' ? location : null);
+        const hist = app.history || (typeof history !== 'undefined' ? history : null);
+        const fetchFn = app.fetch || (typeof fetch === 'function' ? fetch : null);
+        if (!loc || !loc.search) return false;
+        if (loc.search.indexOf('code=') < 0 && loc.search.indexOf('error=') < 0) return false;
+        const params = new URLSearchParams(loc.search);
+        const savedState = authSessionFlag('gdv_pkce_state');
+        if (!savedState) return false;
+        const savedVerifier = authSessionFlag('gdv_pkce_verifier');
+        const savedHash = authSessionFlag('gdv_pkce_hash');
+        const savedRedirect = authSessionFlag('gdv_pkce_redirect');
+        const code = params.get('code');
+        const err = params.get('error');
+        const state = params.get('state');
+        authSessionClearFlag('gdv_pkce_state');
+        authSessionClearFlag('gdv_pkce_verifier');
+        authSessionClearFlag('gdv_pkce_hash');
+        authSessionClearFlag('gdv_pkce_redirect');
+        ['code', 'state', 'scope', 'authuser', 'prompt', 'error', 'hd'].forEach(function (k) { params.delete(k); });
+        const remainingQuery = params.toString();
+        const restoreHash = savedHash && savedHash.charAt(0) === '#' && savedHash.charAt(1) === '/' ? savedHash : '';
+        if (hist && hist.replaceState) {
+          try {
+            hist.replaceState(null, '', loc.pathname + (remainingQuery ? '?' + remainingQuery : '') + restoreHash);
+          } catch (_) {}
+        }
+        if (state !== savedState) return false;
+        app.authRestoreAttempted = true;
+        authSessionClearFlag('gdv_silent_state');
+        authSessionClearFlag('gdv_silent_hash');
+        if (err || !code || !savedVerifier || typeof fetchFn !== 'function') {
+          finishTokenRequest(null);
+          return true;
+        }
+        const redirectUri = savedRedirect || (loc.origin + loc.pathname);
+        fetchFn(WORKER_AUTH_BASE + '/auth/exchange', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: code, codeVerifier: savedVerifier, redirectUri: redirectUri }),
+          cache: 'no-store'
+        }).then(function (res) {
+          if (!res || !res.ok) return null;
+          return res.json().catch(function () { return null; });
+        }).then(function (data) {
+          if (data && data.access_token) {
+            if (data.sessionToken) app.lsSet(WORKER_SESSION_KEY, data.sessionToken);
+            workerRefreshFailures = 0;
+            finishTokenRequest({ access_token: data.access_token, expires_in: data.expires_in || 3600 });
+            scheduleWorkerAutoRefresh(data.expires_in || 3600);
+            if (typeof app.showToast === 'function') app.showToast('ลงชื่อเข้าใช้สำเร็จ (เชื่อมต่อถาวรแล้ว)!');
+            return;
+          }
+          finishTokenRequest(null);
+          if (typeof app.showToast === 'function') app.showToast('ลงชื่อเข้าใช้ไม่สำเร็จ กรุณาลองใหม่');
+        }).catch(function () {
+          finishTokenRequest(null);
+          if (typeof app.showToast === 'function') app.showToast('ลงชื่อเข้าใช้ไม่สำเร็จ กรุณาลองใหม่');
+        });
+        return true;
+      }
+
+      function registerAuthVisibilityHook() {
+        const doc = app.document || (typeof document !== 'undefined' ? document : null);
+        if (authVisibilityHooked || !doc || typeof doc.addEventListener !== 'function') return;
+        authVisibilityHooked = true;
+        doc.addEventListener('visibilitychange', function () {
+          if (doc.visibilityState !== 'visible') return;
+          if (!app.lsGet(WORKER_SESSION_KEY)) return;
+          const now = (app.Date || Date).now();
+          if (!app.accessToken || now >= app.tokenExpiry - 300000) {
+            refreshWorkerSession();
+          }
+        });
+      }
 
       function scheduleWorkerAutoRefresh(expiresInSec) {
         const setTimer = app.setTimeout || setTimeout;
@@ -404,21 +551,27 @@
             }
             fetchUserProfile();
             refreshAuthUI(true);
+            if (app.lsGet('gdv_auth_session') && typeof scheduleWorkerAutoRefresh === 'function') {
+              const remainSec = Math.floor((savedExp - (app.Date || Date).now()) / 1000);
+              scheduleWorkerAutoRefresh(remainSec > 0 ? remainSec : 360);
+            }
             try { if (win && win.dispatchEvent && CustomEv) win.dispatchEvent(new CustomEv("gdv-auth", { detail: { signedIn: true } })); } catch (_) {}
           }
         }
+
+        const codeOk = (typeof consumeAuthCodeCallback === 'function') ? consumeAuthCodeCallback() : false;
 
         // ต้องอ่านธง "พยายามเชื่อมต่อเงียบค้างอยู่" ก่อน consumeAuthFragment
         // เพราะถ้า Google ตอบ error กลับมา มันจะกิน flag ทิ้ง — เราจำเป็นต้องรู้ว่ารอบนี้
         // เพิ่งกลับมาจากความพยายามเงียบ เพื่อห้าม redirect ซ้ำจนกลายเป็นลูป
         const pendingSilent = authSessionFlag('gdv_silent_state');
 
-        const fragOk = consumeAuthFragment();
+        const fragOk = codeOk ? false : consumeAuthFragment();
 
-        if (!app.authRestoreAttempted && !app.accessToken && !fragOk && typeof fetchFn === 'function' && app.lsGet('gdv_auth_session')) {
+        if (!app.authRestoreAttempted && !app.accessToken && !codeOk && !fragOk && typeof fetchFn === 'function' && app.lsGet('gdv_auth_session')) {
           app.authRestoreAttempted = true;
           refreshWorkerSession();
-        } else if (!app.authRestoreAttempted && !app.accessToken && !fragOk && app.lsGet('gdv_auth_remember') === app.clientId) {
+        } else if (!app.authRestoreAttempted && !app.accessToken && !codeOk && !fragOk && app.lsGet('gdv_auth_remember') === app.clientId) {
           app.authRestoreAttempted = true;
           // รอบก่อนยังไม่ได้คำตอบ (state ค้างใน sessionStorage) → ห้ามยิง redirect ซ้ำ
           // ให้ปุ่ม reconnect หรือคลิกแรกด้านล่างรับงานต่อ
@@ -429,6 +582,11 @@
             catch (_) { finishTokenRequest(null); }
           }
         }
+
+        if (!app.accessToken && typeof fetchFn === 'function' && typeof checkWorkerAuthReady === 'function') {
+          checkWorkerAuthReady();
+        }
+        if (typeof registerAuthVisibilityHook === 'function') registerAuthVisibilityHook();
 
         waitForGis(function () {
           const g = app.google || (win && win.google) || (typeof google !== 'undefined' ? google : null);
@@ -472,73 +630,114 @@
             refreshAuthUI(false);
           }
           if (app.accessToken && (app.Date || Date).now() < app.tokenExpiry - 60000) { resolve(app.accessToken); return; }
-          if (typeof fetchFn === 'function' && app.lsGet('gdv_auth_session')) {
-            refreshWorkerSession().then(function (tok) {
-              if (tok) { resolve(tok); return; }
-              if (!app.tokenClient || app.tokenResolver) { resolve(null); return; }
-              app.tokenResolver = resolve;
-              const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
-              try { app.tokenClient.requestAccessToken({prompt: app.accessToken || remembered ? '' : 'consent'}); }
-              catch (_) { finishTokenRequest(null); }
-            });
-            return;
-          }
-          const allowPopupCode = loc && loc.search && loc.search.includes('code_flow=1');
-          if (allowPopupCode && typeof fetchFn === 'function' && !forceRefresh && g && g.accounts && g.accounts.oauth2 && typeof g.accounts.oauth2.initCodeClient === 'function') {
-            signInWithWorkerCode().then(function (out) {
-              if (out && out.token) { resolve(out.token); return; }
-              if (out && out.fallback) {
-                if (app.tokenClient) {
-                  app.tokenResolver = resolve;
-                  const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
-                  try { app.tokenClient.requestAccessToken({prompt: app.accessToken || remembered ? '' : 'consent'}); }
-                  catch (_) { finishTokenRequest(null); }
-                  return;
-                }
-                waitForGis(function () {
+          const startGisTokenFlow = function () {
+            const allowPopupCode = loc && loc.search && loc.search.includes('code_flow=1');
+            if (allowPopupCode && typeof fetchFn === 'function' && !forceRefresh && g && g.accounts && g.accounts.oauth2 && typeof g.accounts.oauth2.initCodeClient === 'function') {
+              signInWithWorkerCode().then(function (out) {
+                if (out && out.token) { resolve(out.token); return; }
+                if (out && out.fallback) {
                   if (app.tokenClient) {
                     app.tokenResolver = resolve;
                     const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
                     try { app.tokenClient.requestAccessToken({prompt: app.accessToken || remembered ? '' : 'consent'}); }
                     catch (_) { finishTokenRequest(null); }
-                  } else {
-                    resolve(null);
+                    return;
                   }
-                });
+                  waitForGis(function () {
+                    if (app.tokenClient) {
+                      app.tokenResolver = resolve;
+                      const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
+                      try { app.tokenClient.requestAccessToken({prompt: app.accessToken || remembered ? '' : 'consent'}); }
+                      catch (_) { finishTokenRequest(null); }
+                    } else {
+                      resolve(null);
+                    }
+                  });
+                  return;
+                }
+                resolve(null);
+              });
+              return;
+            }
+            if (!app.tokenClient) {
+              waitForGis(function () {
+                if (app.tokenClient && !app.tokenResolver) {
+                  app.tokenResolver = resolve;
+                  const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
+                  try { app.tokenClient.requestAccessToken({prompt: app.accessToken || remembered ? '' : 'consent'}); }
+                  catch (_) { finishTokenRequest(null); }
+                } else {
+                  resolve(null);
+                }
+              });
+              return;
+            }
+            if (app.tokenResolver) { resolve(null); return; }
+            app.tokenResolver = resolve;
+            const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
+            try { app.tokenClient.requestAccessToken({prompt: app.accessToken || remembered ? '' : 'consent'}); }
+            catch (_) { finishTokenRequest(null); }
+          };
+
+          if (typeof fetchFn === 'function' && app.lsGet('gdv_auth_session')) {
+            refreshWorkerSession().then(function (tok) {
+              if (tok) { resolve(tok); return; }
+              if (typeof checkWorkerAuthReady === 'function' && typeof buildAuthCodeUrl === 'function' && loc && typeof loc.assign === 'function') {
+                checkWorkerAuthReady().then(function (ready) {
+                  if (!ready) { startGisTokenFlow(); return; }
+                  buildAuthCodeUrl({ prompt: 'consent' }).then(function (url) {
+                    if (!url) { startGisTokenFlow(); return; }
+                    if (typeof app.showToast === 'function') app.showToast('กำลังพาไปหน้าลงชื่อเข้าใช้ Google…');
+                    try { loc.assign(url); } catch (_) { startGisTokenFlow(); }
+                  }).catch(startGisTokenFlow);
+                }).catch(startGisTokenFlow);
                 return;
               }
-              resolve(null);
+              startGisTokenFlow();
             });
             return;
           }
-          if (!app.tokenClient) {
-            waitForGis(function () {
-              if (app.tokenClient && !app.tokenResolver) {
-                app.tokenResolver = resolve;
-                const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
-                try { app.tokenClient.requestAccessToken({prompt: app.accessToken || remembered ? '' : 'consent'}); }
-                catch (_) { finishTokenRequest(null); }
-              } else {
-                resolve(null);
-              }
-            });
+
+          if (typeof fetchFn === 'function' && typeof checkWorkerAuthReady === 'function' && typeof buildAuthCodeUrl === 'function' && loc && typeof loc.assign === 'function') {
+            checkWorkerAuthReady().then(function (ready) {
+              if (!ready) { startGisTokenFlow(); return; }
+              buildAuthCodeUrl({ prompt: 'consent' }).then(function (url) {
+                if (!url) { startGisTokenFlow(); return; }
+                if (typeof app.showToast === 'function') app.showToast('กำลังพาไปหน้าลงชื่อเข้าใช้ Google…');
+                try { loc.assign(url); } catch (_) { startGisTokenFlow(); }
+              }).catch(startGisTokenFlow);
+            }).catch(startGisTokenFlow);
             return;
           }
-          if (app.tokenResolver) { resolve(null); return; }
-          app.tokenResolver = resolve;
-          const remembered = app.lsGet('gdv_auth_remember') === app.clientId;
-          try { app.tokenClient.requestAccessToken({prompt: app.accessToken || remembered ? '' : 'consent'}); }
-          catch (_) { finishTokenRequest(null); }
+
+          startGisTokenFlow();
         });
       }
 
       function switchGoogleAccount() {
         // เปิดหน้าเลือกบัญชีของ Google แล้วคืน token ของบัญชีที่เลือก (null ถ้าถูกยกเลิก)
+        const loc = app.location || (typeof location !== 'undefined' ? location : null);
+        const fetchFn = app.fetch || (typeof fetch === 'function' ? fetch : null);
         return new Promise(function (resolve) {
-          if (!app.tokenClient || app.tokenResolver) { resolve(null); return; }
-          app.tokenResolver = resolve;
-          try { app.tokenClient.requestAccessToken({prompt: "select_account"}); }
-          catch (_) { finishTokenRequest(null); }
+          const fallbackGis = function () {
+            if (!app.tokenClient || app.tokenResolver) { resolve(null); return; }
+            app.tokenResolver = resolve;
+            try { app.tokenClient.requestAccessToken({prompt: "select_account"}); }
+            catch (_) { finishTokenRequest(null); }
+          };
+          if (typeof fetchFn === 'function' && typeof checkWorkerAuthReady === 'function' && typeof buildAuthCodeUrl === 'function' && loc && typeof loc.assign === 'function') {
+            checkWorkerAuthReady().then(function (ready) {
+              if (!ready) { fallbackGis(); return; }
+              revokeWorkerSession();
+              buildAuthCodeUrl({ prompt: 'select_account consent' }).then(function (url) {
+                if (!url) { fallbackGis(); return; }
+                if (typeof app.showToast === 'function') app.showToast('กำลังพาไปเลือกบัญชี Google…');
+                try { loc.assign(url); } catch (_) { fallbackGis(); }
+              }).catch(fallbackGis);
+            }).catch(fallbackGis);
+            return;
+          }
+          fallbackGis();
         });
       }
 
@@ -2194,6 +2393,9 @@
     switchGoogleAccount,
     refreshWorkerSession,
     revokeWorkerSession,
+    checkWorkerAuthReady,
+    buildAuthCodeUrl,
+    consumeAuthCodeCallback,
     fetchUserProfile,
     refreshAuthUI,
     extractId,

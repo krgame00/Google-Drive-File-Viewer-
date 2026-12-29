@@ -327,5 +327,211 @@ try {
   if (prevCustomEvent === undefined) delete global.CustomEvent; else global.CustomEvent = prevCustomEvent;
 }
 
+// PKCE Redirect Authorization Code flow: buildAuthCodeUrl, consumeAuthCodeCallback,
+// ensureToken redirect/fallback, and visibilitychange silent refresh.
+{
+  const nodeCrypto = require('node:crypto');
+  const pkceStore = new Map();
+  const pkceSession = new Map();
+  const pkceToasts = [];
+  const docListeners = new Map();
+  let assignedUrl = null;
+  let replacedStateArgs = null;
+  let gisPopupCalls = 0;
+  let statusConfigured = true;
+  let exchangeCalls = [];
+  let refreshCalls = 0;
+  const pkceLoc = {
+    origin: 'https://krgame00.github.io',
+    pathname: '/Google-Drive-File-Viewer-/',
+    search: '',
+    hash: '#/f/folder123',
+    assign(url) { assignedUrl = url; },
+    replace(url) { assignedUrl = url; }
+  };
+  const pkceBridge = {
+    window: { dispatchEvent() {} },
+    document: {
+      visibilityState: 'visible',
+      getElementById: () => null,
+      addEventListener(type, fn) { docListeners.set(type, fn); }
+    },
+    location: pkceLoc,
+    history: { replaceState(...args) { replacedStateArgs = args; } },
+    crypto: nodeCrypto.webcrypto,
+    clientId: 'cid-pkce',
+    accessToken: null,
+    tokenExpiry: 0,
+    userProfile: null,
+    authRestoreAttempted: false,
+    authGestureHooked: false,
+    tokenClient: { requestAccessToken() { gisPopupCalls++; } },
+    tokenResolver: null,
+    userInfo: { innerHTML: '' },
+    authBtnText: { textContent: '' },
+    escapeHtml: (s) => String(s || ''),
+    escapeAttr: (s) => String(s || ''),
+    showToast: (m) => pkceToasts.push(m),
+    lsGet: (k) => pkceStore.get(k),
+    lsSet: (k, v) => pkceStore.set(k, v),
+    lsRemove: (k) => pkceStore.delete(k),
+    sessionStorage: {
+      getItem: (k) => pkceSession.has(k) ? pkceSession.get(k) : null,
+      setItem: (k, v) => pkceSession.set(k, String(v)),
+      removeItem: (k) => pkceSession.delete(k)
+    },
+    fetch: async (url, opts) => {
+      const u = String(url);
+      if (u.endsWith('/auth/status')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, configured: statusConfigured }) };
+      }
+      if (u.endsWith('/auth/exchange')) {
+        exchangeCalls.push(JSON.parse(opts.body));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, access_token: 'pkce-live-tok', expires_in: 3600, sessionToken: 'gdv1.sealed.pkce' })
+        };
+      }
+      if (u.endsWith('/auth/refresh')) {
+        refreshCalls++;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, access_token: 'pkce-vis-tok', expires_in: 3600, sessionToken: 'gdv1.sealed.vis' })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    }
+  };
+  const realSetTimeout = global.setTimeout;
+  const realClearTimeout = global.clearTimeout;
+  global.setTimeout = () => 1;
+  global.clearTimeout = () => {};
+  try {
+  const pkceApi = loadDriveExplorerApi(pkceBridge);
+
+  // 1. buildAuthCodeUrl creates valid S256 challenge & saves state/verifier/hash/redirect
+  const authUrlStr = await pkceApi.buildAuthCodeUrl();
+  assert.ok(typeof authUrlStr === 'string' && authUrlStr.startsWith('https://accounts.google.com/o/oauth2/v2/auth?'));
+  const authUrl = new URL(authUrlStr);
+  assert.equal(authUrl.searchParams.get('response_type'), 'code');
+  assert.equal(authUrl.searchParams.get('access_type'), 'offline');
+  assert.equal(authUrl.searchParams.get('prompt'), 'consent');
+  assert.equal(authUrl.searchParams.get('code_challenge_method'), 'S256');
+  const savedVerifier = pkceSession.get('gdv_pkce_verifier');
+  const expectedChallenge = nodeCrypto.createHash('sha256').update(savedVerifier).digest('base64url');
+  assert.equal(authUrl.searchParams.get('code_challenge'), expectedChallenge, 'S256 code_challenge matches SHA-256 of verifier');
+  assert.equal(authUrl.searchParams.get('state'), pkceSession.get('gdv_pkce_state'));
+  assert.equal(pkceSession.get('gdv_pkce_hash'), '#/f/folder123');
+  assert.equal(pkceSession.get('gdv_pkce_redirect'), 'https://krgame00.github.io/Google-Drive-File-Viewer-/');
+
+  // 2. buildAuthCodeUrl fails closed without WebCrypto
+  const noCryptoApi = loadDriveExplorerApi(Object.assign({}, pkceBridge, { crypto: null }));
+  const prevCrypto = globalThis.crypto;
+  try {
+    Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
+    assert.equal(await noCryptoApi.buildAuthCodeUrl(), null, 'buildAuthCodeUrl must return null without WebCrypto');
+  } finally {
+    Object.defineProperty(globalThis, 'crypto', { value: prevCrypto, configurable: true });
+  }
+
+  // 3. consumeAuthCodeCallback rejects mismatched state and cleans URL
+  const realState = pkceSession.get('gdv_pkce_state');
+  pkceLoc.search = '?code=badcode&state=wrong-state&keep=yes';
+  assert.equal(pkceApi.consumeAuthCodeCallback(), false, 'mismatched state must be ignored');
+  assert.equal(exchangeCalls.length, 0);
+  assert.equal(replacedStateArgs[2], '/Google-Drive-File-Viewer-/?keep=yes#/f/folder123', 'unrelated query and hash preserved');
+
+  // 4. consumeAuthCodeCallback exchanges valid code + verifier, saves sessionToken, sets accessToken
+  pkceSession.set('gdv_pkce_state', realState);
+  pkceSession.set('gdv_pkce_verifier', savedVerifier);
+  pkceSession.set('gdv_pkce_hash', '#/f/folder123');
+  pkceSession.set('gdv_pkce_redirect', 'https://krgame00.github.io/Google-Drive-File-Viewer-/');
+  pkceLoc.search = '?code=good-auth-code&state=' + realState + '&scope=foo&keep=1';
+  assert.equal(pkceApi.consumeAuthCodeCallback(), true);
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(exchangeCalls.length, 1);
+  assert.deepEqual(exchangeCalls[0], {
+    code: 'good-auth-code',
+    codeVerifier: savedVerifier,
+    redirectUri: 'https://krgame00.github.io/Google-Drive-File-Viewer-/'
+  });
+  assert.equal(pkceStore.get('gdv_auth_session'), 'gdv1.sealed.pkce');
+  assert.equal(pkceBridge.accessToken, 'pkce-live-tok');
+  assert.equal(replacedStateArgs[2], '/Google-Drive-File-Viewer-/?keep=1#/f/folder123');
+  assert.equal(pkceSession.has('gdv_pkce_verifier'), false, 'verifier cleared after exchange');
+
+  // 5. ensureToken redirects via loc.assign when /auth/status configured: true
+  const redirStore = new Map();
+  const redirSession = new Map();
+  let redirAssigned = null;
+  let redirGisCalls = 0;
+  statusConfigured = true;
+  const redirApi = loadDriveExplorerApi(Object.assign({}, pkceBridge, {
+    accessToken: null,
+    tokenExpiry: 0,
+    location: { origin: 'https://krgame00.github.io', pathname: '/Google-Drive-File-Viewer-/', search: '', hash: '', assign(u) { redirAssigned = u; } },
+    tokenClient: { requestAccessToken() { redirGisCalls++; } },
+    lsGet: (k) => redirStore.get(k),
+    lsSet: (k, v) => redirStore.set(k, v),
+    lsRemove: (k) => redirStore.delete(k),
+    sessionStorage: {
+      getItem: (k) => redirSession.has(k) ? redirSession.get(k) : null,
+      setItem: (k, v) => redirSession.set(k, String(v)),
+      removeItem: (k) => redirSession.delete(k)
+    }
+  }));
+  redirApi.ensureToken(false);
+  await new Promise(r => realSetTimeout(r, 20));
+  assert.ok(typeof redirAssigned === 'string' && redirAssigned.includes('code_challenge_method=S256'), 'configured worker triggers PKCE redirect');
+  assert.equal(redirGisCalls, 0);
+
+  // 6. ensureToken falls back to GIS popup when /auth/status configured: false
+  statusConfigured = false;
+  let fbAssigned = null;
+  let fbGisCalls = 0;
+  const fbApi = loadDriveExplorerApi(Object.assign({}, pkceBridge, {
+    accessToken: null,
+    tokenExpiry: 0,
+    location: { origin: 'https://krgame00.github.io', pathname: '/Google-Drive-File-Viewer-/', search: '', hash: '', assign(u) { fbAssigned = u; } },
+    tokenClient: { requestAccessToken() { fbGisCalls++; } },
+    lsGet: (k) => redirStore.get(k),
+    lsSet: (k, v) => redirStore.set(k, v),
+    lsRemove: (k) => redirStore.delete(k),
+    sessionStorage: {
+      getItem: (k) => redirSession.has(k) ? redirSession.get(k) : null,
+      setItem: (k, v) => redirSession.set(k, String(v)),
+      removeItem: (k) => redirSession.delete(k)
+    }
+  }));
+  fbApi.ensureToken(false);
+  await new Promise(r => realSetTimeout(r, 20));
+  assert.equal(fbAssigned, null, 'unconfigured worker must not redirect to PKCE auth URL');
+  assert.equal(fbGisCalls, 1, 'unconfigured worker falls back to GIS tokenClient');
+
+  // 7. visibilitychange silently refreshes expired token when gdv_auth_session exists
+  docListeners.clear();
+  pkceBridge.accessToken = 'pkce-live-tok';
+  pkceBridge.tokenExpiry = Date.now() + 3600000;
+  pkceLoc.search = '';
+  pkceApi.initTokenClient();
+  const visHandler = docListeners.get('visibilitychange');
+  assert.equal(typeof visHandler, 'function', 'visibilitychange listener registered');
+  pkceBridge.tokenExpiry = Date.now() - 1000;
+  pkceBridge.accessToken = null;
+  const beforeVis = refreshCalls;
+  visHandler();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(refreshCalls, beforeVis + 1, 'visibilitychange triggers silent refreshWorkerSession');
+  assert.equal(pkceBridge.accessToken, 'pkce-vis-tok');
+  } finally {
+    global.setTimeout = realSetTimeout;
+    global.clearTimeout = realClearTimeout;
+  }
+}
+
 console.log('PASS silent redirect boot, fragment intake, loop guard, popup fallback, reuse consent, memory-only token and error cleanup');
 })().catch(e=>{console.error(e);process.exitCode=1});
