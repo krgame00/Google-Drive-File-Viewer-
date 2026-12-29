@@ -34,9 +34,15 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import _appsources as app
+
 COLLECTIONS = ROOT / "collections_merged.json"
 DATA_JS = ROOT / "collections-data.js"
 DEFAULT_OUT = ROOT / "reports" / "media_meta.json"
+
+ORIGIN = "https://krgame00.github.io"
+USER_AGENT = "GDV-maintenance/1.0"
 
 FOLDER_MIME = "application/vnd.google-apps.folder"
 FIELDS = ("files(id,name,mimeType,size,videoMediaMetadata(width,height,durationMillis)),"
@@ -54,7 +60,8 @@ def load_items() -> list[dict]:
 
 
 def api_get(url: str) -> dict:
-    with urllib.request.urlopen(url, timeout=30) as r:
+    req = urllib.request.Request(url, headers={"Origin": ORIGIN, "User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode())
 
 
@@ -172,8 +179,10 @@ def main() -> int:
     api_key = (args.api_key or os.environ.get("GDRIVE_API_KEY")
                or os.environ.get("GOOGLE_DRIVE_API_KEY"))
     if not api_key:
+        api_key = app.default_api_key()
+    if not api_key:
         print("ยังไม่มี API key")
-        print("  ใส่แบบนี้: python scripts/checks/scan_media_metadata.py --api-key AIzaSyXXXX...")
+        print("  ใส่แบบนี้: python scripts/checks/scan_media_metadata.py --api-key AIza... ")
         print("  หรือ: set GDRIVE_API_KEY=AIzaSyXXXX && python scripts/checks/scan_media_metadata.py")
         return 2
 

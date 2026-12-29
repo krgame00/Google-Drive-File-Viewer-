@@ -5,7 +5,8 @@
 
 อัปเดตอัตโนมัติจากฐานข้อมูล ZCode ทุกครั้งที่ AI ตอบจบรอบ (ใหม่→เก่า, สูงสุด 120 รายการ) — แชตไหนหายจาก UI ให้ยก session id ในรายการนี้ให้ AI เพื่อกู้คืนเนื้อหาเต็มจากฐานข้อมูล
 
-- 21 พ.ย. 18:54 · `f990abef` · "อ่าน ZCODE-WORKING-NOTES.md ก่อนทำงาน" · ⚠️ · ↳ "push"
+- 29 ธ.ค. 19:42 · `12488fd4` · "ทดสอบ" · ✅ · ↳ "3"
+- 21 พ.ย. 18:54 · `f990abef` · "อ่าน ZCODE-WORKING-NOTES.md ก่อนทำงาน" · ✅ · ↳ "push"
 - 9 พ.ย. 00:43 · `b8ce9235` · "ออกแบบ UI ใหม่ทั้งหมดให้ดู" · ✅ · ↳ "ลองออกแบบ ui ใหม่ทั้งหมดมาให้ผมดูหน่อย ผมอยากลองดู"
 - 8 พ.ย. 23:22 · `6b41960c` · "ห้ามอ่านไฟล์ audit-4-video-playing.png" · ⚠️ · ↳ "ไปทำงานจากที่ผมทำไว้ /poteto-mode ตรวจระบบทั้งหมดของเว็บบน production หลังการเปลี่ยนแปลง 2 วันนี้ (https://krgame00.github.io/Google-Drive-…"
 - 8 พ.ย. 22:22 · `d1635973` · "ZCode GLM-5.3-Flash Content Filter Block" · ⚠️ · ↳ "ทำต่อ"
@@ -14,6 +15,28 @@
 - 8 พ.ย. 21:44 · `96aa56e6` · "แก้ปัญหา pstack-poteto-help หมุนนานไม่โหลด" · ⚠️ · ↳ "/poteto-mode ตรวจระบบทั้งหมดของเว็บบน production หลังการเปลี่ยนแปลง 2 วันนี้ (https://krgame00.github.io/Google-Drive-File-Viewer-/) — โหมด…"
 - 7 พ.ย. 00:16 · `56eb1c14` · "สอบถามวิธี git push" · ⚠️ · ↳ "เล่นไม่ได้เลย มันหมุนนานมาก"
 <!-- session-index:auto:end -->
+## จัดประเภทเนื้อหาวิดีโอ + ชิปกรองประเภทในคลัง — 2026-12-29
+
+### Status: 31 alive folders + 13 alive single files tagged, content chips (including เกม 13) verified live in browser, suite 301/301 + 13/13 Python PASS
+
+- **ที่มา:** ผู้ใช้ขอ "จัดประเภทของวิดีโอ" ต่อจากหมวดคุณภาพ → เลือกทำทั้ง content classification และชิปกรองใน UI
+- **`scripts/checks/refresh_deep_scan_cache.py` (ใหม่):** list direct children ชื่อไฟล์ของ 31 alive folders ผ่าน Drive API v3 (paginated, `Origin` + `User-Agent` เหมือน scan_media_metadata) → อัปเดต `reports/drive_deep_scan_cache.json` เฉพาะ entry ของ alive folders; 31/31 ok, error 0
+- **`tag_content_from_filenames.py`:** รันกับ cache ใหม่และเพิ่ม `tag_single_file()` → tagged 31 folders + 13 single files, skipped 291 (dead/not cached); ไฟล์เดี่ยวทั้ง 13 รายการได้ `content_primary = "game"` (รวม crossover `asmr` สำหรับ `BunnyComing` และ `animation` สำหรับ `Oral_H_Player_3`, และ `format: ["app"]` สำหรับ `.apk`) โดยโฟลเดอร์วิดีโอ/รูปไม่ติด tag `game`
+- **UI (`index.html` + `collection-viewer.js`):** เพิ่ม `<div id="collContentChips">` ต่อจาก quality chips, `CONTENT_CHIPS` (ทุกประเภท/แอนิเมชัน/คอสเพลย์/ASMR/ไลฟ์แอ็กชัน/3D/VTuber/เกม), state `localStorage.gdv_coll_content`, `contentCount()`/`renderContentChips()` (ซ่อนชิป count 0, ซ่อนแถวถ้ามีแต่ all), guard `typeof activeContent!=="undefined"` ใน `collMatches`, เคลียร์คืน all ในปุ่มล้างตัวกรอง, buster `20261229-r1` ของ collections-alive.js + collection-viewer.js
+- **หลักฐาน (คลิกจริงในเบราว์เซอร์ที่ http://127.0.0.1:8765/index.html หลังเพิ่มแท็กไฟล์เดี่ยว):** chip counts บนหน้า 102 = แอนิเมชัน 86 / คอสเพลย์ 88 / ASMR 73 / ไลฟ์แอ็กชัน 62 / 3D 36 / VTuber 14 / เกม 13; กดชิป `เกม` ได้ `13/335` (3 หน้า: 6+6+1, ทุกการ์ดมีป้าย `FILE` และชื่อ `[Kimochi]`), reload แล้ว state `active` คงที่, กด `ทุกประเภท` กลับเป็น `102/335` (หน้า 1/17), 0 JS console errors
+- **checks:** `node tools/collection_data.js check` ตรงกัน 335, `node --test tests/*.cjs` 301/301 PASS, Python tests 13/13 PASS (`test_tag_content.py` 7/7), dead items content fields ไม่เปลี่ยน (0), alive folders เปลี่ยน 31 + alive single files tagged 13
+
+## สแกนข้อมูล Drive ใหม่ + อัปเดต categories (2026-12-29)
+
+### Status: สแกน 44/44 รายการที่ยังไม่ตายสำเร็จ, หมวดคุณภาพอัปเดต 1 รายการ, หมวดของตายคงเดิม, suite 300/300 PASS
+
+- **ที่มา:** ผู้ใช้ขอ "จัดประเภทของวิดีโอให้ผมได้ไหม" (ต่อจากงาน 2026-12-09)
+- **ปรับ `scripts/checks/scan_media_metadata.py`:** ส่ง header `Origin: https://krgame00.github.io` + `User-Agent` ใน `api_get()` (ไม่ส่ง → Drive API key ที่ฝังใน `app-core.js` โดน 403 `ACCESS_DENIED`) และ fallback `app.default_api_key()` เมื่อไม่มี env/arg
+- **สแกน:** `python scripts/checks/scan_media_metadata.py` → 44/44 รายการไม่มี error, 610 วิดีโอ, 495.85 GiB → `reports/media_meta.json` (gitignored)
+- **tag_categories.py:** แก้ preserve logic ให้คงหมวดคุณภาพของ id ที่ไม่อยู่ใน cache (รายการตายที่สแกนไม่ได้) แทนที่จะลบทิ้ง เพราะ cache ใหม่มีแค่ 44 alive ids
+- **ผล:** alive 1 รายการเปลี่ยน (`อีเวนต์ #33` เดิม hd1080 → `uh4k + vertical` ยืนยันจาก metadata 3840x2160 + 2 คลิปแนวตั้ง); dead 291 รายการคงหมวดเดิมทั้งหมด; หมวดรวมทั้งคลัง uh4k 35, hd1080 27, vertical 49, long60m 58, short5m 4
+- **หลักฐาน:** `node tools/collection_data.js check` ตรงกัน (335 รายการ); `node --test tests/*.cjs` 300/300 PASS; served `collections-data.js` / `collections-alive.js` มีตัวเลขหมวดตรง
+
 
 ## หมวดคุณภาพ/ขนาดวิดีโอจาก Drive จริง + ชิปกรองในคลัง — 2026-12-09
 

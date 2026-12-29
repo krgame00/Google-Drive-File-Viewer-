@@ -309,6 +309,16 @@ def main() -> int:
                       "รัน scripts/checks/scan_media_metadata.py เพื่ออัปเดต)")
             else:
                 print("  (ยังไม่มีไฟล์ — รัน scripts/checks/scan_media_metadata.py ก่อน)")
+        elif not args.allow_media_reset:
+            # The scan only walks alive items, so dead ids are absent from a
+            # partial cache. Keep their previously scanned media categories
+            # instead of erasing evidence that a fuller scan once produced.
+            preserved_absent = sum(
+                1 for it in items
+                if str(it.get("id") or "") not in media
+                and media_keys & set(it.get("category") or []))
+            if preserved_absent:
+                print(f"  (cache ไม่ครบ — คงหมวดคุณภาพเดิมไว้ {preserved_absent} รายการที่ไม่อยู่ใน cache)")
 
     counts: collections.Counter = collections.Counter()
     primary: collections.Counter = collections.Counter()
@@ -317,8 +327,10 @@ def main() -> int:
 
     for item in items:
         cats = tag(item, media)
-        if preserve_media:
-            existing = set(item.get("category") or [])
+        existing = set(item.get("category") or [])
+        if preserve_media or (
+                media and not args.allow_media_reset
+                and str(item.get("id") or "") not in media):
             cats.extend(c for c in CATEGORY_ORDER
                         if c in media_keys and c in existing and c not in cats)
         # assign last so the keys land at the end of the object, not mid-dict

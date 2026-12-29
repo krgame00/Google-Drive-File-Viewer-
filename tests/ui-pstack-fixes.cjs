@@ -399,3 +399,8 @@ test('styles.css Portrait Theater Mode is desktop-scoped, wraps controls, and fi
   assert.equal(allHasPortrait.length, scopedHasPortrait.length, 'no unscoped Portrait Theater rule may override mobile <=560px');
   assert.match(css, /\.video-box \.ratio\[data-orientation="portrait"\]\s*\{[^}]*max-height:\s*min\(calc\(94dvh - 124px\),\s*820px\);/s);
 });
+
+test('collection-viewer.js includes game content chip inside CONTENT_CHIPS', () => {
+  const src = fs.readFileSync(path.join(rootDir, 'collection-viewer.js'), 'utf8');
+  assert.match(src, /const CONTENT_CHIPS\s*=\s*\[[\s\S]*?\{value:"game",\s*label:"เกม"\}/);
+});

@@ -13,6 +13,8 @@
 
   const qualWrap = document.getElementById("collQualityChips");
 
+  const contentWrap = document.getElementById("collContentChips");
+
   const searchEl = document.getElementById("collSearch");
 
   const clearBtn = document.getElementById("collSearchClear");
@@ -71,6 +73,21 @@
   let activeQuality = localStorage.getItem("gdv_coll_quality") || "all";
 
   if(QUALITY_CHIPS.findIndex(function(c){return c.value===activeQuality})<0) activeQuality="all";
+
+  const CONTENT_CHIPS = [
+    {value:"all", label:"ทุกประเภท"},
+    {value:"animation", label:"แอนิเมชัน"},
+    {value:"cosplay", label:"คอสเพลย์"},
+    {value:"asmr", label:"ASMR"},
+    {value:"liveaction", label:"ไลฟ์แอ็กชัน"},
+    {value:"3d", label:"3D"},
+    {value:"vtuber", label:"VTuber"},
+    {value:"game", label:"เกม"}
+  ];
+
+  let activeContent = localStorage.getItem("gdv_coll_content") || "all";
+
+  if(CONTENT_CHIPS.findIndex(function(c){return c.value===activeContent})<0) activeContent="all";
 
   let q = "";
   let sortMode = localStorage.getItem("gdv_coll_sort") || "newest";
@@ -296,6 +313,8 @@
     if(chipsWrap) chipsWrap.style.display = collapsed ? "none" : "";
 
     if(qualWrap) qualWrap.style.display = collapsed ? "none" : "";
+
+    if(contentWrap) contentWrap.style.display = collapsed ? "none" : "";
     var toolbarEl=document.getElementById("collToolbar");
     var row2El=document.getElementById("collRow2");
     var onMobile=collMobileMql.matches;
@@ -313,7 +332,7 @@
     // (ไม่ผูกกับ render() เพราะ render() ถูกเรียกทุกคีสตรอกและจะ rebuild แถวจน scroll หลุด)
     renderMonthShelves();
 
-    if(!collapsed) renderQualityChips();
+    if(!collapsed){ renderQualityChips(); renderContentChips(); }
 
   }
 
@@ -379,6 +398,34 @@
     });
     // เหลือแต่ชิป "ทุกคุณภาพ" = ไม่มีข้อมูลคุณภาพจริงเลย → ซ่อนทั้งแถว
     qualWrap.style.display = shown > 1 ? "" : "none";
+  }
+
+  function contentCount(value){
+    if(value==="all") return XBEP_COLLECTION.length;
+    return XBEP_COLLECTION.filter(function(c){ return (c.content||[]).indexOf(value)!==-1; }).length;
+  }
+
+  function renderContentChips(){
+    if(!contentWrap || collapsed) return;
+    contentWrap.innerHTML="";
+    var shown=0;
+    CONTENT_CHIPS.forEach(function(c){
+      var n=contentCount(c.value);
+      if(c.value!=="all" && !n) return;
+      var btn=document.createElement("button");
+      btn.type="button"; btn.className="filter-chip"+(activeContent===c.value?" active":"");
+      btn.dataset.content=c.value;
+      btn.innerHTML = '<span>'+recoEsc(c.label)+'</span> <span style="opacity:.6">'+n+'</span>';
+      btn.addEventListener("click", function(){
+        activeContent=c.value;
+        localStorage.setItem("gdv_coll_content", activeContent);
+        collPage=1; localStorage.setItem("gdv_coll_page","1");
+        renderContentChips(); render();
+      });
+      contentWrap.appendChild(btn);
+      shown++;
+    });
+    contentWrap.style.display = shown > 1 ? "" : "none";
   }
 
   var activeSource = "all"; // "all" | "drive" | "mirror" | "dead"
@@ -455,6 +502,7 @@
     if(isNoDate && !showNoDate) return false;
     if((typeof showSoloSquirt !== "undefined" && showSoloSquirt) && !effSq(c)) return false;
     if(typeof activeQuality!=="undefined" && activeQuality!=="all" && (c.category||[]).indexOf(activeQuality)===-1) return false;
+    if(typeof activeContent!=="undefined" && activeContent!=="all" && (c.content||[]).indexOf(activeContent)===-1) return false;
     var byDate = activeDate==="all" || (c.date||"ไม่ระบุ")===activeDate;
     if(!byDate) return false;
     if(!q) return true;
@@ -705,6 +753,7 @@
       buildChips();
       renderChips();
       renderQualityChips();
+      renderContentChips();
     }
   }
   function ensureDeadLoaded() {
@@ -766,6 +815,7 @@
     localStorage.setItem("gdv_coll_date","all"); 
 
     activeQuality="all"; localStorage.setItem("gdv_coll_quality","all");
+    activeContent="all"; localStorage.setItem("gdv_coll_content","all");
     activeSource="all"; syncSourceFilterChips();
 
   // Missing days banner
@@ -774,7 +824,7 @@
 
 
 
-  renderChips(); renderQualityChips(); render();
+  renderChips(); renderQualityChips(); renderContentChips(); render();
 
     document.getElementById("collectionsCard").scrollIntoView({behavior:"smooth", block:"start"});
 
@@ -1228,6 +1278,6 @@
     }
   })();
 
-  renderChips(); renderQualityChips(); render();
+  renderChips(); renderQualityChips(); renderContentChips(); render();
 
 })();

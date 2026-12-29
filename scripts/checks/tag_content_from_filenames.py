@@ -29,6 +29,11 @@ import pathlib
 import re
 import sys
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import _appsources as app
 
@@ -55,6 +60,15 @@ VIDEO_EXT = r"mp4|mov|mkv|avi|webm|m4v|wmv|flv"
 AUDIO_EXT = r"mp3|m4a|wav|flac|aac|opus|ogg"
 IMAGE_EXT = r"jpg|jpeg|png|webp|gif|bmp"
 ARCHIVE_EXT = r"zip|rar|7z|tar|gz"
+APP_EXT = r"apk|exe|msi|dmg"
+
+# Single-file game distribution cues. Applied ONLY in tag_single_file() so
+# video/photo folders that happen to mention "เกม" in cosplay/animation titles
+# are never misclassified as games.
+SINGLE_FILE_GAME_KW = re.compile(
+    r"\[kimochi\]|\bRJ\d{6,}\b|(?:แจก)?เกม|windows|64bit|32bit|\bpc\b|\bapk\b|\bdlc\b|player|live2d|\bl2d\b|v\d+\.\d+",
+    re.I,
+)
 
 SQUIRT_KW = re.compile(r"squirt|shiofuki|潮吹|น้ำพุ่ง|พุ่ง", re.I)
 # "Nรูป" / "N รูป" / "Nรูป+Mคลิป" — the owner labels photo batches in filenames.
@@ -116,6 +130,7 @@ def tag_folder(files: list[str]) -> dict:
 
     n_video, n_audio = ext_total(VIDEO_EXT), ext_total(AUDIO_EXT)
     n_image, n_zip = ext_total(IMAGE_EXT), ext_total(ARCHIVE_EXT)
+    n_app = ext_total(APP_EXT)
 
     fmt = []
     if n_video:
@@ -126,6 +141,8 @@ def tag_folder(files: list[str]) -> dict:
         fmt.append("photos")
     if n_zip:
         fmt.append("archive")
+    if n_app:
+        fmt.append("app")
     if not fmt:
         fmt.append("other")
 
@@ -161,6 +178,30 @@ def tag_folder(files: list[str]) -> dict:
     }
 
 
+def tag_single_file(item: dict) -> dict:
+    """Classify a single-file collection entry from drive_name/title and desc."""
+    filename = str(item.get("drive_name") or "").strip() or str(item.get("title") or "").strip()
+    info = tag_folder([filename])
+    texts = [t for t in (filename, str(item.get("desc") or "").strip()) if t]
+
+    scores: collections.Counter = collections.Counter()
+    for name, pat in CONTENT_RULES:
+        rx = re.compile(pat, re.I)
+        scores[name] = sum(1 for t in texts if rx.search(t))
+    content = [name for name, _ in CONTENT_RULES if scores[name]]
+    content.sort(key=lambda name: (-scores[name], [r[0] for r in CONTENT_RULES].index(name)))
+
+    is_game = ("app" in info["format"]) or (
+        "archive" in info["format"] and any(SINGLE_FILE_GAME_KW.search(t) for t in texts)
+    )
+    if is_game:
+        content = ["game"] + [c for c in content if c != "game"]
+
+    info["content"] = content
+    info["content_primary"] = content[0] if content else ""
+    return info
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry", action="store_true")
@@ -170,13 +211,22 @@ def main() -> int:
     prefix, items = app.load_collection()
     cache = json.loads(CACHE.read_text(encoding="utf-8"))
 
-    tagged = 0
+    tagged_folders = 0
+    tagged_files = 0
     skipped = 0
     for it in items:
-        if it.get("dead") or it["id"] not in cache:
+        if it.get("dead"):
             skipped += 1
             continue
-        info = tag_folder(cache[it["id"]].get("files", []))
+        if it.get("kind") == "file":
+            info = tag_single_file(it)
+            tagged_files += 1
+        elif it["id"] in cache:
+            info = tag_folder(cache[it["id"]].get("files", []))
+            tagged_folders += 1
+        else:
+            skipped += 1
+            continue
         # Never overwrite the hand-curated flags (`squirting`, `solo_squirt`):
         # they carry the owner's own judgement, including for folders this
         # scan cannot reach (dead ones, or not yet cached). Filename evidence
@@ -186,10 +236,9 @@ def main() -> int:
                   "squirt_files", "uncensored", "label_photo_count",
                   "label_clip_count", "label_minutes"):
             it[k] = info[k]
-        tagged += 1
 
     content_c = collections.Counter(i["content_primary"] for i in items if "content_primary" in i)
-    print(f"tagged {tagged} folders, skipped {skipped} (dead or not cached)")
+    print(f"tagged {tagged_folders} folders + {tagged_files} single files, skipped {skipped} (dead or not cached)")
     print("\ncontent_primary:")
     for k, v in content_c.most_common():
         print(f"  {k or '(unknown)':12} {v}")
