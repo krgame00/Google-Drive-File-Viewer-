@@ -1,5 +1,5 @@
 # Cloudflare Worker IaC for Google Drive File Viewer public proxy, OAuth PKCE broker, and telemetry.
-# Deploy separately from GitHub Pages: npx wrangler deploy
+# Deploy separately from GitHub Pages: npx wrangler deploy --env production
 # Rollback: npx wrangler rollback
 # Set secrets via Wrangler (never commit values):
 #   npx wrangler secret put GOOGLE_CLIENT_ID
@@ -12,3 +12,6 @@
 name = "google-drive-file-viewer"
 main = "cloudflare-drive-worker.mjs"
 compatibility_date = "2026-12-22"
+
+[env.production.vars]
+ALLOWED_ORIGINS = "https://krgame00.github.io"

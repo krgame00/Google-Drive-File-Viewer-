@@ -68,6 +68,16 @@
     });
   }
 
+      function thumbKey(id) {
+        if (typeof app.thumbStorageKey === "function") return app.thumbStorageKey(id);
+        const safeId = String(id || "");
+        if (!app.accessToken) return "gdv_thumb_" + safeId;
+        const email = app.userProfile && app.userProfile.email ? String(app.userProfile.email).trim().toLowerCase() : "";
+        return email
+          ? ("gdv_thumb_acct_" + encodeURIComponent(email) + "_" + safeId)
+          : ("gdv_thumb_auth_" + safeId);
+      }
+
       function refreshClientIdStatus() {
         const isSet = !!app.clientId;
         app.clientIdDot.classList.toggle("set", isSet);
@@ -132,15 +142,10 @@
         const loc = app.location || (typeof location !== "undefined" ? location : null);
         if (!loc || !loc.origin || !loc.pathname) return null;
         const cryptoApi = app.crypto || (typeof crypto !== "undefined" ? crypto : null);
-        let nonce = "";
-        if (cryptoApi && cryptoApi.getRandomValues) {
-          const bytes = new Uint8Array(12);
-          cryptoApi.getRandomValues(bytes);
-          nonce = Array.from(bytes).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
-        } else {
-          while (nonce.length < 24) nonce += (Math.random() + 1).toString(16).slice(2);
-          nonce = nonce.slice(0, 24);
-        }
+        if (!cryptoApi || typeof cryptoApi.getRandomValues !== "function") return null;
+        const bytes = new Uint8Array(12);
+        cryptoApi.getRandomValues(bytes);
+        const nonce = Array.from(bytes).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
         authSessionSetFlag('gdv_silent_state', nonce);
         authSessionSetFlag('gdv_silent_hash', loc.hash || '');
         // implicit flow แบบ full-page: เบราว์เซอร์ไม่บล็อกเพราะไม่ใช่ popup จึงทำงานได้โดยไม่ต้องมี gesture
@@ -721,6 +726,9 @@
         return new Promise(function (resolve) {
           const fallbackGis = function () {
             if (!app.tokenClient || app.tokenResolver) { resolve(null); return; }
+            if (typeof app.clearAccountLocalCaches === "function") app.clearAccountLocalCaches();
+            if (typeof invalidateFolderCache === "function") invalidateFolderCache();
+            app.accessToken = null; app.tokenExpiry = 0; app.userProfile = null;
             app.tokenResolver = resolve;
             try { app.tokenClient.requestAccessToken({prompt: "select_account"}); }
             catch (_) { finishTokenRequest(null); }
@@ -731,6 +739,9 @@
               revokeWorkerSession();
               buildAuthCodeUrl({ prompt: 'select_account consent' }).then(function (url) {
                 if (!url) { fallbackGis(); return; }
+                if (typeof app.clearAccountLocalCaches === "function") app.clearAccountLocalCaches();
+                if (typeof invalidateFolderCache === "function") invalidateFolderCache();
+                app.accessToken = null; app.tokenExpiry = 0; app.userProfile = null;
                 if (typeof app.showToast === 'function') app.showToast('กำลังพาไปเลือกบัญชี Google…');
                 try { loc.assign(url); } catch (_) { fallbackGis(); }
               }).catch(fallbackGis);
@@ -865,7 +876,7 @@
           const coverFileId = savedCover ? savedCover.fileId : null;
           const rawCachedThumb = coverFileId ? (function () {
             if (app.mediaThumbs && app.mediaThumbs[coverFileId]) return app.mediaThumbs[coverFileId];
-            try { return ls ? ls.getItem("gdv_thumb_" + coverFileId) : null; } catch (_) { return null; }
+            try { return ls ? ls.getItem(thumbKey(coverFileId)) : null; } catch (_) { return null; }
           })() : null;
           const safeThumbUrl = coverFileId
             ? (sanitizeThumbUrl(rawCachedThumb) || sanitizeThumbUrl("https://drive.google.com/thumbnail?id=" + encodeURIComponent(coverFileId) + "&sz=w320"))
@@ -1447,7 +1458,7 @@
             const hiResThumb = upgradeDriveThumbUrl(f.thumbnailLink, 1200);
             app.mediaThumbs[f.id] = hiResThumb;
             if (persistThumbs && ls) {
-              try { ls.setItem("gdv_thumb_" + f.id, hiResThumb); } catch (_) {}
+              try { ls.setItem(thumbKey(f.id), hiResThumb); } catch (_) {}
             }
           }
         });
@@ -1943,7 +1954,7 @@
           }
           const clickedThumb = clickedCard ? clickedCard.querySelector(".thumb-img")?.src : null;
           if (clickedThumb) {
-            if (ls) { try { ls.setItem("gdv_thumb_" + id, clickedThumb); } catch (_) {} }
+            if (ls) { try { ls.setItem(thumbKey(id), clickedThumb); } catch (_) {} }
             if (app.mediaThumbs) app.mediaThumbs[id] = clickedThumb;
           }
           app.openVideo(id, name);

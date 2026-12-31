@@ -1,10 +1,10 @@
-const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict'),crypto=require('node:crypto');
 // Auth functions live in drive-explorer.js; sign-out event wiring lives in app-core.js.
 const driveSource=fs.readFileSync(path.join(__dirname,'..','drive-explorer.js'),'utf8');
 const html=fs.readFileSync(path.join(__dirname,'..','app-core.js'),'utf8');
 function fn(name){const start=driveSource.indexOf('      function '+name+'(');assert(start>=0,name);return driveSource.slice(start,driveSource.indexOf('\n      }',start)+8)}
 const store=new Map(),sessionStore=new Map(),requests=[];let config;
-const ctx={clientId:'client',accessToken:null,tokenExpiry:0,userProfile:null,tokenClient:null,tokenResolver:null,authRestoreAttempted:false,authGestureHooked:false,Date,URLSearchParams,
+const ctx={clientId:'client',accessToken:null,tokenExpiry:0,userProfile:null,tokenClient:null,tokenResolver:null,authRestoreAttempted:false,authGestureHooked:false,Date,URLSearchParams,crypto:crypto.webcrypto,
 AUTH_SCOPE:driveSource.match(/const AUTH_SCOPE = "([^"]+)"/)[1],
 document:{addEventListener(t,f){ctx.__gesture=f;}},
 location:{origin:'https://x.github.io',pathname:'/app/',hash:'',replace(url){ctx.__redirect=url;}},
@@ -33,7 +33,7 @@ assert.ok(bootUrl.includes('scope='+encodeURIComponent(ctx.AUTH_SCOPE)),'scope m
 assert.ok(bootUrl.includes('redirect_uri='+encodeURIComponent('https://x.github.io/app/')),'redirect_uri is the app page itself');
 assert.equal((driveSource.match(/googleapis\.com\/auth\/drive\.readonly/g)||[]).length,1,'the scope literal lives only in the AUTH_SCOPE const');
 const savedNonce=sessionStore.get('gdv_silent_state');
-assert.ok(/^[0-9a-f]{24}$/.test(savedNonce),'a 24-hex state nonce is minted (Math.random fallback: ctx ships without crypto)');
+assert.ok(/^[0-9a-f]{24}$/.test(savedNonce),'a 24-hex state nonce is minted via CSPRNG');
 assert.ok(bootUrl.includes('state='+savedNonce),'the stored nonce rides in the redirect URL');
 assert.equal(sessionStore.get('gdv_silent_hash'),'','the pre-redirect app hash is saved for restoration');
 config.error_callback({type:'popup_failed_to_open'});assert.equal(ctx.accessToken,null);
@@ -128,13 +128,17 @@ assert.equal(ctx.__replaceState[2],'/app/','stale fragment cleaned');
 assert.equal(ctx.__redirect,urlStale,'stale fragment must not trigger a redirect');
 assert.equal(requests.length,rStale,'and no popup');
 
-// Nonce minting covers both sources: crypto.getRandomValues when present, Math.random otherwise.
+// Nonce minting requires CSPRNG: crypto.getRandomValues mints the state nonce, and missing crypto fails closed.
 ctx.crypto={getRandomValues(arr){for(let i=0;i<arr.length;i++)arr[i]=(i*7+3)&255;}};
 const cryptoUrl=ctx.buildSilentAuthUrl();
 assert.ok(cryptoUrl.includes('state=030a11181f262d343b424950'),'crypto.getRandomValues mints the state nonce');
 delete ctx.crypto;
-const fallbackUrl=ctx.buildSilentAuthUrl();
-assert.ok(/state=[0-9a-f]{24}/.test(fallbackUrl),'Math.random fallback still mints a 24-hex nonce');
+sessionStore.delete('gdv_silent_state');
+sessionStore.delete('gdv_silent_hash');
+assert.equal(ctx.buildSilentAuthUrl(),null,'missing CSPRNG must fail closed instead of using Math.random');
+assert.equal(sessionStore.has('gdv_silent_state'),false,'failed nonce minting must not write gdv_silent_state');
+assert.equal(sessionStore.has('gdv_silent_hash'),false,'failed nonce minting must not write gdv_silent_hash');
+ctx.crypto=crypto.webcrypto;
 
 // GIS-delayed/blocked: fragment intake and silent redirect must NOT wait for external GIS script load.
 freshLoad();
@@ -175,7 +179,7 @@ assert.equal(ctx.accessToken, null, 'expired session token is discarded');
 assert.equal(typeof ctx.__redirect, 'string', 'expired token triggers silent redirect re-arm');
 
 // Bug 6a: เมื่อกดออกจากระบบ (Sign out) ต้องปิด Lightbox (ถ้าเปิดรูป/PDF ส่วนตัวค้างอยู่) และล้าง MEDIA_CACHE (gdv-media-v1) ด้วย
-const signOutStart = html.indexOf('      authBtn.addEventListener("click"');
+const signOutStart = html.indexOf('      function clearAccountLocalCaches()');
 const signOutEnd = html.indexOf('      // ===== Extract ID =====', signOutStart);
 assert(signOutStart >= 0 && signOutEnd > signOutStart, 'authBtn click listener exists');
 let authClickHandler = null, lightboxClosed = 0, videoClosed = 0;
@@ -197,6 +201,9 @@ const signOutCtx = {
   videoCache: { clear() { return Promise.resolve(); } },
   refreshVideoCacheUI() {},
   caches: { delete(name) { deletedCaches.push(name); return Promise.resolve(true); } },
+  localStorage: { length: 0, key() { return null; } },
+  mediaThumbs: {},
+  folderCoverCache: new Map(),
   sessionStorage: { removeItem: k => sessionStoreSignOut.delete(k) },
   lsRemove(k) { store.delete(k); },
   videoModal: { classList: { contains: c => c === 'show' } },

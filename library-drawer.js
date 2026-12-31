@@ -18,6 +18,7 @@
     const getNavStack = d.getNavStack || (() => []);
     const setNavStack = d.setNavStack || (() => {});
     const getMediaThumbs = d.getMediaThumbs || (() => ({}));
+    const thumbStorageKey = typeof d.thumbStorageKey === "function" ? d.thumbStorageKey : (id => "gdv_thumb_" + id);
     const renderBreadcrumb = d.renderBreadcrumb || (() => {});
     const listFolder = d.listFolder || (() => {});
     const pushHash = d.pushHash || (() => {});
@@ -232,7 +233,7 @@
             imgEl.classList.add("loaded");
             if (imgEl.parentElement) imgEl.parentElement.classList.add("has-thumb");
             if (mediaThumbs) mediaThumbs[id] = meta.thumbnailLink;
-            try { localStorage.setItem("gdv_thumb_" + id, meta.thumbnailLink); } catch (_) {}
+            try { localStorage.setItem(thumbStorageKey(id), meta.thumbnailLink); } catch (_) {}
             return null;
           }
           // Drive ไม่ render thumbnail ให้ไฟล์วิดีโอจำนวนมาก — ดึงไบต์ต้นไฟล์ด้วยสิทธิ์ที่มี
@@ -269,7 +270,7 @@
                         imgEl.classList.add("loaded");
                         if (imgEl.parentElement) imgEl.parentElement.classList.add("has-thumb");
                         if (mediaThumbs) mediaThumbs[id] = dataUrl;
-                        try { localStorage.setItem("gdv_thumb_" + id, dataUrl); } catch (_) {}
+                        try { localStorage.setItem(thumbStorageKey(id), dataUrl); } catch (_) {}
                         finish(true);
                       } else finish(false);
                     } catch (_) { finish(false); }

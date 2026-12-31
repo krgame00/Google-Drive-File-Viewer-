@@ -177,6 +177,25 @@ test('CSP meta, zero inline event handlers, and SHA-pinned GitHub Actions are en
   assert.equal(scriptSrc.includes("'unsafe-eval'"), false, 'CSP script-src must not allow unsafe-eval');
   assert.match(csp, /object-src\s+'none'/i);
   assert.equal(/frame-ancestors/i.test(csp), false, 'meta CSP must omit frame-ancestors to avoid ignored-directive warnings');
+  for (const directive of ['script-src', 'connect-src', 'worker-src']) {
+    const dirVal = (csp.match(new RegExp(directive + '\\s+([^;]+)', 'i')) || [])[1] || '';
+    assert.ok(dirVal.includes('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/'), directive + ' must pin pdfjs-dist@4.10.38/build/');
+    assert.equal(/https:\/\/cdn\.jsdelivr\.net(?:\s|;|$)/.test(dirVal), false, directive + ' must not allow bare https://cdn.jsdelivr.net');
+  }
+  const vidFrameMatch = html.match(/<iframe\s+[^>]*id="vidFrame"[^>]*>/i);
+  assert.ok(vidFrameMatch, 'index.html must include #vidFrame iframe');
+  const sandboxMatch = vidFrameMatch[0].match(/\bsandbox="([^"]+)"/i);
+  assert.ok(sandboxMatch, '#vidFrame must declare sandbox attribute');
+  assert.ok(sandboxMatch[1].includes('allow-scripts') && sandboxMatch[1].includes('allow-same-origin'), '#vidFrame sandbox keeps required Drive preview flags');
+  assert.equal(sandboxMatch[1].includes('allow-top-navigation'), false, '#vidFrame sandbox must block top-level navigation');
+  assert.equal(sandboxMatch[1].includes('allow-modals'), false, '#vidFrame sandbox must block modals');
+  assert.equal(sandboxMatch[1].includes('allow-downloads'), false, '#vidFrame sandbox must block downloads');
+
+  const explorerSrc = fs.readFileSync(path.join(rootDir, 'drive-explorer.js'), 'utf8');
+  const silentFnStart = explorerSrc.indexOf('function buildSilentAuthUrl()');
+  assert.ok(silentFnStart >= 0, 'drive-explorer.js must define buildSilentAuthUrl');
+  const silentFnBody = explorerSrc.slice(silentFnStart, explorerSrc.indexOf('\n      }', silentFnStart) + 8);
+  assert.equal(silentFnBody.includes('Math.random'), false, 'buildSilentAuthUrl must not use Math.random fallback');
 
   for (const file of ['index.html', 'collection-viewer.js', 'drive-explorer.js', 'personal-sync.js', 'video-library.js']) {
     const src = fs.readFileSync(path.join(rootDir, file), 'utf8');
@@ -317,4 +336,56 @@ test('SF-06: media-lightbox encodes IDs and routes HTML/SVG away from same-origi
   assert.ok(capturedUrl.includes('files/txt-1?alt=media&key=k%26x%3D1'), 'non-active text docs keep existing blob preview path');
   assert.equal(app.vidOpenTab.href, 'https://drive.google.com/file/d/txt-1/view');
   void fallbacks;
+});
+
+test('SF-02: drive-explorer scopes favorite folder thumbnails by signed-in account email', () => {
+  const { loadDriveExplorerApi } = require('./helpers/load-drive-explorer-api.cjs');
+  const prevDoc = global.document;
+  const prevLS = global.localStorage;
+  try {
+    const lsMap = new Map([
+      ['gdv_thumb_acct_alice%40example.test_cover1', 'https://lh3.googleusercontent.com/alice.jpg'],
+      ['gdv_thumb_acct_bob%40example.test_cover1', 'https://lh3.googleusercontent.com/bob.jpg']
+    ]);
+    global.document = {
+      getElementById(id) {
+        if (id === 'favoriteFolders') return section;
+        if (id === 'myLibraryContent') return drawerMount;
+        return null;
+      },
+      createElement(tag) { return makeMockEl(tag); }
+    };
+    global.localStorage = {
+      getItem: (k) => lsMap.has(k) ? lsMap.get(k) : null,
+      setItem: (k, v) => lsMap.set(k, String(v)),
+      removeItem: (k) => lsMap.delete(k)
+    };
+    const favorites = [{ id: 'fav1', name: 'Shared Fav' }];
+
+    let section = makeMockEl('section');
+    let drawerMount = makeMockEl('div');
+    const apiAlice = loadDriveExplorerApi({
+      accessToken: 'tok-alice',
+      userProfile: { email: 'Alice@Example.test' },
+      lsGet: (k) => k === 'gdv_favorites' ? JSON.stringify(favorites) : null,
+      readPersonalData: () => ({ covers: [{ id: 'fav1', fileId: 'cover1' }], hideCovers: false }),
+      mediaThumbs: {}
+    });
+    apiAlice.renderFavoriteFolders();
+    assert.ok(section.children[0].children[0].children[0].innerHTML.includes('https://lh3.googleusercontent.com/alice.jpg'));
+
+    section = makeMockEl('section');
+    const apiBob = loadDriveExplorerApi({
+      accessToken: 'tok-bob',
+      userProfile: { email: 'bob@example.test' },
+      lsGet: (k) => k === 'gdv_favorites' ? JSON.stringify(favorites) : null,
+      readPersonalData: () => ({ covers: [{ id: 'fav1', fileId: 'cover1' }], hideCovers: false }),
+      mediaThumbs: {}
+    });
+    apiBob.renderFavoriteFolders();
+    assert.ok(section.children[0].children[0].children[0].innerHTML.includes('https://lh3.googleusercontent.com/bob.jpg'));
+  } finally {
+    if (prevDoc === undefined) delete global.document; else global.document = prevDoc;
+    if (prevLS === undefined) delete global.localStorage; else global.localStorage = prevLS;
+  }
 });

@@ -291,7 +291,8 @@
         event.stopPropagation();
         const thumbImg = card.querySelector(".thumb-img");
         if (thumbImg && thumbImg.src) {
-          try { localStorage.setItem("gdv_thumb_" + card.dataset.id, thumbImg.src); } catch (_) {}
+          const thumbKey = typeof app.thumbStorageKey === "function" ? app.thumbStorageKey(card.dataset.id) : ("gdv_thumb_" + card.dataset.id);
+          try { localStorage.setItem(thumbKey, thumbImg.src); } catch (_) {}
           if (app.mediaThumbs) app.mediaThumbs[card.dataset.id] = thumbImg.src;
         }
         if (app.updatePersonalData(state => {

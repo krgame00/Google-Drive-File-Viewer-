@@ -195,7 +195,7 @@
 
 
 
-      let accessToken = null;   // OAuth token (ในหน่วยความจำ ไม่เก็บ localStorage)
+      let accessToken = null;   // OAuth access token (ในหน่วยความจำ + tab-scoped sessionStorage restore; refresh token ถูกเข้ารหัสที่ Worker)
 
       let tokenExpiry = 0;
 
@@ -256,9 +256,23 @@
         return allFiles.find(function (f) { return f.id === id; }) || {};
       }
 
+      function thumbStorageKey(id) {
+        const safeId = String(id || "");
+        if (!accessToken) return "gdv_thumb_" + safeId;
+        const email = userProfile && userProfile.email ? String(userProfile.email).trim().toLowerCase() : "";
+        return email
+          ? ("gdv_thumb_acct_" + encodeURIComponent(email) + "_" + safeId)
+          : ("gdv_thumb_auth_" + safeId);
+      }
+
       // คีย์แคชต้องเป็น path สัมพัทธ์ (ห้ามขึ้นต้น "xxx:" — URL parser ตีความเป็น scheme แล้ว Request พัง)
       function origCacheKey(id) {
-        return "/gdv/orig/" + id + "@" + (fileMetaOf(id).modifiedTime || "");
+        const scope = !accessToken
+          ? "public"
+          : (userProfile && userProfile.email
+            ? ("acct/" + encodeURIComponent(String(userProfile.email).trim().toLowerCase()))
+            : "auth");
+        return "/gdv/orig/" + scope + "/" + encodeURIComponent(String(id || "")) + "@" + encodeURIComponent(fileMetaOf(id).modifiedTime || "");
       }
 
       // ===== Status displays =====
@@ -373,6 +387,43 @@
 
 
 
+      function clearAccountLocalCaches() {
+        const clearTasks = [];
+        if (videoCache) clearTasks.push(videoCache.clear());
+        if (typeof headCacheClear === "function") clearTasks.push(headCacheClear());
+        if (clearTasks.length) Promise.all(clearTasks).then(refreshVideoCacheUI).catch(function () {});
+        if (typeof resetPersonalSyncState === "function") resetPersonalSyncState();
+        lsRemove('gdv_sync_file_id');
+        lsRemove('gdv_sync_last_push');
+        lsRemove('gdv_sync_last');
+        lsRemove('gdv_tags_fileid');
+        if (typeof localStorage !== "undefined" && localStorage && typeof localStorage.length === "number") {
+          try {
+            const thumbKeys = [];
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i);
+              if (k && k.indexOf("gdv_thumb_") === 0) thumbKeys.push(k);
+            }
+            thumbKeys.forEach(function (k) { lsRemove(k); });
+          } catch (_) {}
+        }
+        if (typeof mediaThumbs === "object" && mediaThumbs) {
+          Object.keys(mediaThumbs).forEach(function (k) { delete mediaThumbs[k]; });
+        }
+        if (folderCoverCache && typeof folderCoverCache.clear === "function") folderCoverCache.clear();
+        if (window.GDVExplorerApi && window.GDVExplorerApi.explorer && typeof window.GDVExplorerApi.explorer.invalidateFolderCache === "function") {
+          window.GDVExplorerApi.explorer.invalidateFolderCache();
+        }
+        if (clientId) {
+          try { sessionStorage.removeItem('gdv_token_' + clientId); } catch (_) {}
+          try { sessionStorage.removeItem('gdv_token_exp_' + clientId); } catch (_) {}
+          try { sessionStorage.removeItem('gdv_profile_' + clientId); } catch (_) {}
+        }
+        if (typeof caches !== "undefined" && caches && caches.delete) Promise.resolve(caches.delete(MEDIA_CACHE)).catch(function () {});
+        if (videoModal.classList.contains("show")) closeVideo();
+        if (lightbox.classList.contains("show")) closeLightbox();
+      }
+
       authBtn.addEventListener("click", function () {
 
         if (accessToken) {
@@ -386,43 +437,14 @@
           }
 
           accessToken = null; tokenExpiry = 0; userProfile = null;
-          const clearTasks = [];
-          if (videoCache) clearTasks.push(videoCache.clear());
-          if (typeof headCacheClear === "function") clearTasks.push(headCacheClear());
-          if (clearTasks.length) Promise.all(clearTasks).then(refreshVideoCacheUI).catch(function () {});
           lsRemove('gdv_auth_remember');
-          if (typeof resetPersonalSyncState === "function") resetPersonalSyncState();
-          lsRemove('gdv_sync_file_id');
-          lsRemove('gdv_sync_last_push');
-          lsRemove('gdv_sync_last');
-          lsRemove('gdv_tags_fileid');
-          if (typeof localStorage !== "undefined" && localStorage && typeof localStorage.length === "number") {
-            try {
-              const thumbKeys = [];
-              for (let i = 0; i < localStorage.length; i++) {
-                const k = localStorage.key(i);
-                if (k && k.indexOf("gdv_thumb_") === 0) thumbKeys.push(k);
-              }
-              thumbKeys.forEach(function (k) { lsRemove(k); });
-            } catch (_) {}
-          }
-          if (typeof mediaThumbs === "object" && mediaThumbs) {
-            Object.keys(mediaThumbs).forEach(function (k) { delete mediaThumbs[k]; });
-          }
+          clearAccountLocalCaches();
           if (window.GDVExplorerApi && window.GDVExplorerApi.explorer && typeof window.GDVExplorerApi.explorer.revokeWorkerSession === "function") {
             window.GDVExplorerApi.explorer.revokeWorkerSession();
           }
           if (window.GDVExplorerApi && window.GDVExplorerApi.explorer && typeof window.GDVExplorerApi.explorer.finishTokenRequest === "function") {
             window.GDVExplorerApi.explorer.finishTokenRequest(null);
           }
-          if (clientId) {
-            try { sessionStorage.removeItem('gdv_token_' + clientId); } catch (_) {}
-            try { sessionStorage.removeItem('gdv_token_exp_' + clientId); } catch (_) {}
-            try { sessionStorage.removeItem('gdv_profile_' + clientId); } catch (_) {}
-          }
-          if (typeof caches !== "undefined" && caches && caches.delete) Promise.resolve(caches.delete(MEDIA_CACHE)).catch(function () {});
-          if (videoModal.classList.contains("show")) closeVideo();
-          if (lightbox.classList.contains("show")) closeLightbox();
 
           refreshAuthUI(false);
           try {
@@ -1032,6 +1054,7 @@
         lsRemove,
         getAccessToken: () => accessToken,
         getMediaThumbs: () => mediaThumbs,
+        thumbStorageKey,
         getDisplayedFolderId: () => displayedFolderId,
         handleFileClick,
         attachPersonalButtons,
@@ -1398,6 +1421,7 @@
         getNavStack: () => navStack,
         setNavStack: (next) => { navStack = next; },
         getMediaThumbs: () => mediaThumbs,
+        thumbStorageKey,
         renderBreadcrumb,
         listFolder,
         pushHash
@@ -1614,6 +1638,7 @@
         videoCacheScope,
         headCacheStats,
         headCacheClear,
+        thumbStorageKey,
         playlist: (kind) => mediaList(kind),
         schedulePersonalSyncPush,
         recordPersonalDeletion,
@@ -1707,6 +1732,8 @@
         lsGet,
         lsSet,
         lsRemove,
+        thumbStorageKey,
+        clearAccountLocalCaches,
         escapeHtml,
         escapeAttr,
         formatSize,
@@ -1832,6 +1859,7 @@
         showToast,
         getBlobCached,
         origCacheKey,
+        thumbStorageKey,
         cdnLargeUrl,
         readPersonalData,
         updatePersonalData,

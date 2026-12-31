@@ -29,6 +29,7 @@
     const lsRemove = d.lsRemove || (k => { try { localStorage.removeItem(k); } catch (_) {} });
     const getAccessToken = d.getAccessToken || (() => null);
     const getMediaThumbs = d.getMediaThumbs || (() => ({}));
+    const thumbStorageKey = typeof d.thumbStorageKey === "function" ? d.thumbStorageKey : (id => "gdv_thumb_" + id);
     const getDisplayedFolderId = d.getDisplayedFolderId || (() => null);
     const handleFileClick = d.handleFileClick || (() => {});
     const attachPersonalButtons = d.attachPersonalButtons || (() => {});
@@ -478,7 +479,7 @@
 
         const cachedThumb = (function () {
           if (mediaThumbs && mediaThumbs[item.id]) return mediaThumbs[item.id];
-          try { return localStorage.getItem("gdv_thumb_" + item.id); } catch (_) { return null; }
+          try { return localStorage.getItem(thumbStorageKey(item.id)); } catch (_) { return null; }
         })();
         const thumbUrl = cachedThumb || ("https://drive.google.com/thumbnail?id=" + encodeURIComponent(item.id) + "&sz=w320");
         const safeThumbUrl = (/^(?:https?:\/\/|data:image\/)/i.test(String(thumbUrl || "").trim()) ? String(thumbUrl).trim() : "").replace(/[<>&"']/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" }[c]));

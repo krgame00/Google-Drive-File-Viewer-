@@ -83,10 +83,14 @@ function createVideoLibraryImpl(app, deps) {
     } catch (_) {}
   }
 
+  function thumbKey(id) {
+    return typeof app.thumbStorageKey === "function" ? app.thumbStorageKey(id) : ("gdv_thumb_" + id);
+  }
+
   function cachedVideoThumb(id) {
     if (typeof app.mediaThumbs !== 'undefined' && app.mediaThumbs && app.mediaThumbs[id]) return app.mediaThumbs[id];
     try {
-      const stored = lsGet('gdv_thumb_' + id);
+      const stored = lsGet(thumbKey(id));
       if (stored) return stored;
     } catch (_) {}
     const meta = typeof app.fileMetaOf === 'function' ? app.fileMetaOf(id) : null;
@@ -214,7 +218,7 @@ function createVideoLibraryImpl(app, deps) {
     // บันทึกภาพเฟรมปัจจุบันของวิดีโอเป็นภาพปกสำรอง (ถ้ายังไม่มีในแคช)
     try {
       const doc = getDocument();
-      if (doc && app.vidPlayer.videoWidth > 0 && typeof localStorage !== "undefined" && !localStorage.getItem("gdv_thumb_" + vidCurrentId)) {
+      if (doc && app.vidPlayer.videoWidth > 0 && typeof localStorage !== "undefined" && !localStorage.getItem(thumbKey(vidCurrentId))) {
         const canvas = doc.createElement("canvas");
         canvas.width = 160;
         canvas.height = Math.round(160 * (app.vidPlayer.videoHeight / app.vidPlayer.videoWidth));
@@ -222,7 +226,7 @@ function createVideoLibraryImpl(app, deps) {
         ctx.drawImage(app.vidPlayer, 0, 0, canvas.width, canvas.height);
         const dataUrl = canvas.toDataURL("image/jpeg", 0.68);
         if (dataUrl && dataUrl.length > 100) {
-          localStorage.setItem("gdv_thumb_" + vidCurrentId, dataUrl);
+          localStorage.setItem(thumbKey(vidCurrentId), dataUrl);
         }
       }
     } catch (_) {}
@@ -323,7 +327,7 @@ function createVideoLibraryImpl(app, deps) {
 
       const cachedThumb = (function () {
         if (typeof app.mediaThumbs !== "undefined" && app.mediaThumbs && app.mediaThumbs[item.id]) return app.mediaThumbs[item.id];
-        try { return localStorage.getItem("gdv_thumb_" + item.id); } catch (_) { return null; }
+        try { return localStorage.getItem(thumbKey(item.id)); } catch (_) { return null; }
       })();
       const thumbUrl = cachedThumb || ("https://drive.google.com/thumbnail?id=" + encodeURIComponent(item.id) + "&sz=w320");
       const safeThumbUrl = sanitizeThumbUrl(thumbUrl);
@@ -384,7 +388,7 @@ function createVideoLibraryImpl(app, deps) {
     const safeName = (first.name || "").replace(/[<>&"]/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[s]));
     const cachedThumb = (function () {
       if (typeof app.mediaThumbs !== "undefined" && app.mediaThumbs && app.mediaThumbs[first.id]) return app.mediaThumbs[first.id];
-      try { return localStorage.getItem("gdv_thumb_" + first.id); } catch (_) { return null; }
+      try { return localStorage.getItem(thumbKey(first.id)); } catch (_) { return null; }
     })();
     const thumbUrl = cachedThumb || ("https://drive.google.com/thumbnail?id=" + encodeURIComponent(first.id) + "&sz=w640");
     const safeThumbUrl = sanitizeThumbUrl(thumbUrl);
@@ -481,7 +485,7 @@ function createVideoLibraryImpl(app, deps) {
       const safeName = (item.name || "วิดีโอ").replace(/[<>&"]/g, function (s) { return { "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[s]; });
       const cachedThumb = (function () {
         if (typeof app.mediaThumbs !== "undefined" && app.mediaThumbs && app.mediaThumbs[item.id]) return app.mediaThumbs[item.id];
-        try { return localStorage.getItem("gdv_thumb_" + item.id); } catch (_) { return null; }
+        try { return localStorage.getItem(thumbKey(item.id)); } catch (_) { return null; }
       })();
       const thumbUrl = sanitizeThumbUrl(cachedThumb || "https://drive.google.com/thumbnail?id=" + encodeURIComponent(item.id) + "&sz=w480");
       const card = doc.createElement("button");

@@ -235,7 +235,7 @@ function bootRealApp({ lsBacking, ssBacking, fetchImpl, hash = '' } = {}) {
       revokeObjectURL() {}
     }),
     URLSearchParams, Blob, Response, Request, Headers, AbortController, MessageChannel, Image: FakeImage,
-    Promise, Date, Math, JSON, Number, String, Boolean, Object, Array, Set, Map, Error, TypeError, SyntaxError, ReferenceError,
+    Promise, Date, Math, JSON, Number, String, Boolean, Object, Array, Set, Map, Error, TypeError, SyntaxError, ReferenceError, TextEncoder, btoa, atob,
     Intl, isNaN, isFinite, parseInt, parseFloat, encodeURIComponent, decodeURIComponent,
     XMLHttpRequest: mockXhr,
     Event: function (type) { this.type = type; },
@@ -620,4 +620,109 @@ test('F-12: renderApiError escapes mirror hrefs and drops non-http(s) URLs', () 
   assert.equal(html.includes('javascript:alert(1)'), false, 'javascript: URL must be dropped');
   assert.ok(html.includes('&quot; onclick=&quot;alert(1)'), 'escaped quote preserved safely');
   assert.ok(html.includes('xyz&amp;a=1'), 'ampersand escaped in href');
+});
+
+test('F-13: origCacheKey/thumbStorageKey isolate accounts and switchGoogleAccount clears local caches (GIS + PKCE)', async () => {
+  const lsBacking = new Map([
+    ['gdv_sync_file_id', 'sync-old'],
+    ['gdv_sync_last_push', '{}'],
+    ['gdv_sync_last', '99'],
+    ['gdv_tags_fileid', 'tags-old'],
+    ['gdv_thumb_pub1', 'https://example.test/pub.jpg'],
+    ['gdv_thumb_acct_alice%40example.test_f1', 'https://example.test/alice.jpg']
+  ]);
+  const env = bootRealApp({ lsBacking });
+  const expApi = env.ctx.window.GDVExplorerApi;
+  const lbApi = env.ctx.window.GDVLightboxApi;
+  const cid = expApi.clientId;
+
+  // Signed-out keys stay public and backwards-compatible.
+  assert.equal(expApi.thumbStorageKey('f1'), 'gdv_thumb_f1');
+  assert.equal(lbApi.origCacheKey('f1'), '/gdv/orig/public/f1@');
+
+  // Signed-in without profile uses auth namespace.
+  expApi.accessToken = 'tok-a';
+  expApi.tokenExpiry = Date.now() + 3600000;
+  expApi.userProfile = null;
+  assert.equal(expApi.thumbStorageKey('f1'), 'gdv_thumb_auth_f1');
+  assert.equal(lbApi.origCacheKey('f1'), '/gdv/orig/auth/f1@');
+
+  // Signed-in Account A vs Account B produce distinct keys.
+  expApi.userProfile = { email: 'Alice@Example.test', name: 'Alice' };
+  assert.equal(expApi.thumbStorageKey('f1'), 'gdv_thumb_acct_alice%40example.test_f1');
+  assert.equal(lbApi.origCacheKey('f1'), '/gdv/orig/acct/alice%40example.test/f1@');
+
+  expApi.userProfile = { email: 'bob@example.test', name: 'Bob' };
+  assert.equal(expApi.thumbStorageKey('f1'), 'gdv_thumb_acct_bob%40example.test_f1');
+  assert.equal(lbApi.origCacheKey('f1'), '/gdv/orig/acct/bob%40example.test/f1@');
+
+  // GIS fallback switch path clears all caches, thumbs, sync IDs, sessionStorage, and closes modals.
+  expApi.userProfile = { email: 'alice@example.test', name: 'Alice' };
+  expApi.mediaThumbs.f1 = 'https://example.test/alice.jpg';
+  env.ss.setItem('gdv_token_' + cid, 'tok-a');
+  env.ss.setItem('gdv_token_exp_' + cid, String(Date.now() + 3600000));
+  env.ss.setItem('gdv_profile_' + cid, JSON.stringify({ email: 'alice@example.test' }));
+  env.els.videoModal.classList.add('show');
+  env.els.lightbox.classList.add('show');
+
+  let gisPrompt = null;
+  expApi.tokenClient = { requestAccessToken(opts) { gisPrompt = opts && opts.prompt; } };
+  expApi.tokenResolver = null;
+  // Disable Worker PKCE readiness check so GIS fallback runs deterministically.
+  env.ctx.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
+  const switchPromise = expApi.explorer.switchGoogleAccount();
+  await new Promise(r => setTimeout(r, 20));
+  expApi.explorer.finishTokenRequest(null);
+  await switchPromise;
+
+  assert.equal(gisPrompt, 'select_account', 'GIS fallback prompts select_account');
+  assert.equal(expApi.accessToken, null, 'GIS switch clears previous accessToken');
+  assert.equal(env.els.videoModal.classList.contains('show'), false, 'GIS switch closes videoModal');
+  assert.equal(env.els.lightbox.classList.contains('show'), false, 'GIS switch closes lightbox');
+  assert.ok(env.cacheDeletes.includes('gdv-media-v1'), 'GIS switch deletes gdv-media-v1');
+  assert.ok(env.cacheDeletes.includes('gdv-completed-videos-v1'), 'GIS switch deletes completed video cache');
+  assert.ok(env.swPosted.some(p => p.msg.type === 'drive-stream-heads-clear'), 'GIS switch clears SW head cache');
+  for (const k of ['gdv_sync_file_id', 'gdv_sync_last_push', 'gdv_sync_last', 'gdv_tags_fileid', 'gdv_thumb_pub1', 'gdv_thumb_acct_alice%40example.test_f1']) {
+    assert.equal(env.ls._map.has(k), false, k + ' must be cleared on GIS account switch');
+  }
+  assert.equal(Object.keys(expApi.mediaThumbs).length, 0, 'mediaThumbs cleared on GIS account switch');
+  assert.equal(env.ss.getItem('gdv_token_' + cid), null, 'sessionStorage token cleared on GIS account switch');
+  assert.equal(env.ss.getItem('gdv_profile_' + cid), null, 'sessionStorage profile cleared on GIS account switch');
+
+  // Worker PKCE switch path also clears account caches right before redirect.
+  const pkceEnv = bootRealApp({
+    lsBacking: new Map([
+      ['gdv_sync_file_id', 'sync-pkce'],
+      ['gdv_tags_fileid', 'tags-pkce'],
+      ['gdv_thumb_acct_alice%40example.test_p1', 'https://example.test/p1.jpg']
+    ]),
+    fetchImpl: async (url) => {
+      if (String(url).includes('/auth/status')) {
+        return { ok: true, status: 200, json: async () => ({ configured: true }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+  });
+  const pExp = pkceEnv.ctx.window.GDVExplorerApi;
+  const pCid = pExp.clientId;
+  pExp.accessToken = 'tok-pkce';
+  pExp.tokenExpiry = Date.now() + 3600000;
+  pExp.userProfile = { email: 'alice@example.test', name: 'Alice' };
+  pExp.mediaThumbs.p1 = 'https://example.test/p1.jpg';
+  pkceEnv.ss.setItem('gdv_token_' + pCid, 'tok-pkce');
+  pkceEnv.els.lightbox.classList.add('show');
+  let assignedUrl = '';
+  pkceEnv.ctx.location.assign = (url) => { assignedUrl = url; };
+  pkceEnv.ctx.crypto = require('node:crypto').webcrypto;
+  pExp.explorer.switchGoogleAccount();
+  await new Promise(r => setTimeout(r, 30));
+
+  assert.ok(assignedUrl.startsWith('https://accounts.google.com/o/oauth2/v2/auth'), 'PKCE switch redirects to Google auth');
+  assert.equal(pExp.accessToken, null, 'PKCE switch clears previous accessToken');
+  assert.equal(pkceEnv.els.lightbox.classList.contains('show'), false, 'PKCE switch closes lightbox');
+  assert.ok(pkceEnv.cacheDeletes.includes('gdv-media-v1'), 'PKCE switch deletes gdv-media-v1');
+  for (const k of ['gdv_sync_file_id', 'gdv_tags_fileid', 'gdv_thumb_acct_alice%40example.test_p1']) {
+    assert.equal(pkceEnv.ls._map.has(k), false, k + ' must be cleared on PKCE account switch');
+  }
+  assert.equal(pkceEnv.ss.getItem('gdv_token_' + pCid), null, 'sessionStorage token cleared on PKCE account switch');
 });

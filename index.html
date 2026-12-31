@@ -13,7 +13,7 @@
   <meta property="og:title" content="Google Drive File Viewer" />
   <meta property="og:description" content="สำรวจไฟล์ ดูรูป ดู PDF และสตรีมวิดีโอจาก Google Drive พร้อมคลังลิงก์และตัวกรองภาษาไทย" />
   <meta property="og:locale" content="th_TH" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://drive.google.com https://*.googleusercontent.com https://*.google.com https://*.gstatic.com; media-src 'self' blob: data: https://google-drive-file-viewer.missnlpp9.workers.dev https://drive.usercontent.google.com https://drive.google.com https://www.googleapis.com https://*.googleusercontent.com; connect-src 'self' blob: data: https://www.googleapis.com https://accounts.google.com https://google-drive-file-viewer.missnlpp9.workers.dev https://drive.usercontent.google.com https://drive.google.com https://*.googleusercontent.com https://cdn.jsdelivr.net; frame-src 'self' blob: https://drive.google.com https://docs.google.com https://accounts.google.com; worker-src 'self' blob: https://cdn.jsdelivr.net; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://drive.google.com https://*.googleusercontent.com https://*.google.com https://*.gstatic.com; media-src 'self' blob: data: https://google-drive-file-viewer.missnlpp9.workers.dev https://drive.usercontent.google.com https://drive.google.com https://www.googleapis.com https://*.googleusercontent.com; connect-src 'self' blob: data: https://www.googleapis.com https://accounts.google.com https://google-drive-file-viewer.missnlpp9.workers.dev https://drive.usercontent.google.com https://drive.google.com https://*.googleusercontent.com https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/; frame-src 'self' blob: https://drive.google.com https://docs.google.com https://accounts.google.com; worker-src 'self' blob: https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
 
   <title>Google Drive File Viewer</title>
 
@@ -508,7 +508,7 @@
 
         <video id="vidPlayer" controls controlsList="nofullscreen" playsinline preload="auto"></video>
 
-        <iframe id="vidFrame" title="Video Player" allow="autoplay; encrypted-media; fullscreen" allowfullscreen style="display:none;"></iframe>
+        <iframe id="vidFrame" title="Video Player" allow="autoplay; encrypted-media; fullscreen" allowfullscreen sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-presentation" style="display:none;"></iframe>
 
         <div class="vid-loading" id="vidLoading">
 
@@ -724,18 +724,18 @@
   <script src="stream-protocol.js?v=20261104-r1" defer></script>
   <script src="nav-shell.js?v=20261231-r1" defer></script>
   <script src="app-state.js?v=20261222-r1" defer></script>
-  <script src="personal-sync.js?v=20261231-r2" defer></script>
-  <script src="library-drawer.js?v=20261231-r1" defer></script>
-  <script src="app-core.js?v=20261231-r1" defer></script>
+  <script src="personal-sync.js?v=20261231-r3" defer></script>
+  <script src="library-drawer.js?v=20261231-r2" defer></script>
+  <script src="app-core.js?v=20261231-r2" defer></script>
   <script src="video-runners.js?v=20261231-r2" defer></script>
   <script src="video-codec.js?v=20261205-r3" defer></script>
   <script src="video-seek-preview.js?v=20261205-r3" defer></script>
   <script src="video-trace.js?v=20261205-r3" defer></script>
-  <script src="video-library.js?v=20261226-r1" defer></script>
-  <script src="video-preview-layout.js?v=20261205-r3" defer></script>
+  <script src="video-library.js?v=20261231-r1" defer></script>
+  <script src="video-preview-layout.js?v=20261231-r1" defer></script>
   <script src="video-player.js?v=20261231-r1" defer></script>
-  <script src="drive-explorer.js?v=20261231-r1" defer></script>
-  <script src="media-lightbox.js?v=20261231-r1" defer></script>
+  <script src="drive-explorer.js?v=20261231-r2" defer></script>
+  <script src="media-lightbox.js?v=20261231-r2" defer></script>
   <script src="collections-alive.js?v=20261231-r1" defer></script>
   <script src="collection-viewer.js?v=20261231-r2" defer></script>
 

@@ -811,8 +811,8 @@ test('[Important #5, #6 & Minor #8, #10] Progressive chunking (125 items): singl
     id: 'id' + i, name: `Img ${i + 1}.jpg`, mimeType: 'image/jpeg', thumbnailLink: `https://img.test/${i}`, size: String((i + 1) * 100)
   }));
   h120.explorer.renderFiles(files120);
-  assert.equal(h120.ls.get('gdv_thumb_id0'), 'https://img.test/0', '120 files persists thumbnails in localStorage');
-  assert.equal(h120.ls.get('gdv_thumb_id119'), 'https://img.test/119');
+  assert.equal(h120.ls.get('gdv_thumb_auth_id0'), 'https://img.test/0', '120 files persists thumbnails in localStorage');
+  assert.equal(h120.ls.get('gdv_thumb_auth_id119'), 'https://img.test/119');
   assert.equal(h120.bridge.mediaThumbs.id119, 'https://img.test/119');
 
   const h125 = createExplorerHarness({ accessToken: 'tok' });
@@ -827,7 +827,7 @@ test('[Important #5, #6 & Minor #8, #10] Progressive chunking (125 items): singl
   }));
   h125.explorer.renderFiles(files125);
 
-  assert.equal(h125.ls.get('gdv_thumb_vid0'), undefined, '125 (>120) files must NOT write gdv_thumb_* to localStorage');
+  assert.equal(h125.ls.get('gdv_thumb_auth_vid0'), undefined, '125 (>120) files must NOT write gdv_thumb_* to localStorage');
   assert.equal(h125.bridge.mediaThumbs.vid0, 'https://img.test/v0', 'in-memory mediaThumbs still populated for 125 files');
 
   // Single initial render (NOT double/triple render!)

@@ -157,7 +157,10 @@ function createVideoPreviewLayoutImpl(app, deps) {
             if (meta && Number(meta.size) > 0 && cached && !(Number(cached.size) > 0)) cached.size = Number(meta.size);
             if (meta && meta.thumbnailLink) {
               if (typeof app.mediaThumbs !== 'undefined' && app.mediaThumbs) app.mediaThumbs[id] = meta.thumbnailLink;
-              try { localStorage.setItem("gdv_thumb_" + id, meta.thumbnailLink); } catch (_) {}
+              try {
+                const thumbKey = typeof app.thumbStorageKey === "function" ? app.thumbStorageKey(id) : ("gdv_thumb_" + id);
+                localStorage.setItem(thumbKey, meta.thumbnailLink);
+              } catch (_) {}
             }
             const curSession = (typeof deps !== 'undefined' && typeof deps.getMediaSession === 'function')
               ? deps.getMediaSession()
