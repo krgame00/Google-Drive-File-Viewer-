@@ -1,9 +1,12 @@
 // Public files only. Never forward an account token or Google cookies.
-export const WORKER_REVISION = '2026-12-29-r5';
+export const WORKER_REVISION = '2026-12-31-r6';
 const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 const DEFAULT_AUTH_RATE_LIMIT_MAX = 30;
 const DEFAULT_AUTH_RATE_LIMIT_WINDOW_MS = 60000;
 const DEFAULT_AUTH_MAX_BYTES = 4096;
+const DEFAULT_AUTH_TIMEOUT_MS = 10000;
+const DEFAULT_MEDIA_RATE_LIMIT_MAX = 120;
+const DEFAULT_MEDIA_RATE_LIMIT_WINDOW_MS = 60000;
 const AUTH_PATHS = new Set(['/auth/status', '/auth/exchange', '/auth/refresh', '/auth/revoke']);
 export const DEFAULT_ALLOWED_ORIGINS = [
   'https://krgame00.github.io',
@@ -14,7 +17,7 @@ const EDGE_CACHE_TTL_SECONDS = 14400; // 4 hours for immutable public Drive chun
 const BASE_CORS = {
   'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS, POST',
   'Access-Control-Allow-Headers': 'Range, Content-Type, Authorization, X-GDV-Telemetry-Token',
-  'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, X-GDV-Worker-Rev, X-GDV-Cache',
+  'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, X-GDV-Worker-Rev, X-GDV-Cache, X-Request-Id',
   'Cross-Origin-Resource-Policy': 'cross-origin',
   'Cache-Control': 'no-store',
   'X-GDV-Worker-Rev': WORKER_REVISION,
@@ -138,7 +141,7 @@ async function timingSafeTokenEqual(a, b) {
   for (let i = 0; i < ba.length; i++) diff |= ba[i] ^ bb[i];
   return diff === 0;
 }
-function checkAuthRateLimit(request, state) {
+function checkRateLimit(request, state, useOriginFallback = false) {
   const now = state.now();
   const windowMs = state.rateLimitWindowMs;
   const maxRequests = state.rateLimitMax;
@@ -150,7 +153,9 @@ function checkAuthRateLimit(request, state) {
       state.rateLimits.delete(state.rateLimits.keys().next().value);
     }
   }
-  const clientKey = request.headers.get('CF-Connecting-IP') || 'anon';
+  const clientKey = request.headers.get('CF-Connecting-IP')
+    || (useOriginFallback ? request.headers.get('Origin') : '')
+    || 'anon';
   let bucket = state.rateLimits.get(clientKey);
   if (!bucket || now >= bucket.resetAt) {
     bucket = {count: 0, resetAt: now + windowMs};
@@ -162,6 +167,29 @@ function checkAuthRateLimit(request, state) {
   }
   return 0;
 }
+function checkAuthRateLimit(request, state) {
+  return checkRateLimit(request, state, false);
+}
+async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetchImpl(url, {...init, signal: controller.signal});
+  } catch (err) {
+    if (timedOut || (err && err.name === 'AbortError')) {
+      const timeoutErr = new Error('upstreamTimeout');
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 async function handleAuth(request, env, fetchImpl, allowedOrigins = DEFAULT_ALLOWED_ORIGINS, authState = null, origin = '') {
   if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: BASE_CORS});
   const pathname = new URL(request.url).pathname;
@@ -170,19 +198,21 @@ async function handleAuth(request, env, fetchImpl, allowedOrigins = DEFAULT_ALLO
   const sealSecret = env && env.SESSION_SECRET;
   const configured = Boolean(clientId && clientSecret && sealSecret);
   if (pathname === '/auth/status') {
-    if (request.method !== 'GET') return privateJsonError(405, 'methodNotAllowed');
+    if (request.method !== 'GET') return privateJsonError(405, 'methodNotAllowed', {'Allow': 'GET, OPTIONS'});
     return privateJson(200, {ok: true, configured, revision: WORKER_REVISION});
   }
   if (!AUTH_PATHS.has(pathname)) return privateJsonError(404, 'unknownAuthEndpoint');
-  if (request.method !== 'POST') return privateJsonError(405, 'methodNotAllowed');
+  if (request.method !== 'POST') return privateJsonError(405, 'methodNotAllowed', {'Allow': 'POST, OPTIONS'});
   const state = authState || {
     rateLimits: new Map(),
     rateLimitMax: DEFAULT_AUTH_RATE_LIMIT_MAX,
     rateLimitWindowMs: DEFAULT_AUTH_RATE_LIMIT_WINDOW_MS,
     maxBytes: DEFAULT_AUTH_MAX_BYTES,
     sessionMaxAgeMs: SESSION_MAX_AGE_MS,
+    authTimeoutMs: DEFAULT_AUTH_TIMEOUT_MS,
     now: Date.now,
   };
+  const timeoutMs = Number(state.authTimeoutMs) > 0 ? Number(state.authTimeoutMs) : DEFAULT_AUTH_TIMEOUT_MS;
   const retryAfterSec = checkAuthRateLimit(request, state);
   if (retryAfterSec > 0) {
     return privateJsonError(429, 'rateLimited', {'Retry-After': String(retryAfterSec)});
@@ -219,11 +249,16 @@ async function handleAuth(request, env, fetchImpl, allowedOrigins = DEFAULT_ALLO
       }
       params.set('code_verifier', rawVerifier);
     }
-    const tokenRes = await fetchImpl('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-      body: params.toString(),
-    });
+    let tokenRes;
+    try {
+      tokenRes = await fetchWithTimeout(fetchImpl, 'https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: params.toString(),
+      }, timeoutMs);
+    } catch (err) {
+      return privateJsonError(err && err.isTimeout ? 504 : 502, err && err.isTimeout ? 'upstreamTimeout' : 'upstreamAuthError');
+    }
     const data = await tokenRes.json().catch(() => ({}));
     if (!tokenRes.ok || !data.access_token) {
       return privateJsonError(tokenRes.status === 400 ? 401 : 502, data.error || 'tokenExchangeFailed');
@@ -246,11 +281,16 @@ async function handleAuth(request, env, fetchImpl, allowedOrigins = DEFAULT_ALLO
       client_secret: clientSecret,
       grant_type: 'refresh_token',
     });
-    const tokenRes = await fetchImpl('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-      body: params.toString(),
-    });
+    let tokenRes;
+    try {
+      tokenRes = await fetchWithTimeout(fetchImpl, 'https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: params.toString(),
+      }, timeoutMs);
+    } catch (err) {
+      return privateJsonError(err && err.isTimeout ? 504 : 502, err && err.isTimeout ? 'upstreamTimeout' : 'upstreamAuthError');
+    }
     const data = await tokenRes.json().catch(() => ({}));
     if (!tokenRes.ok || !data.access_token) {
       return privateJsonError(tokenRes.status === 400 || tokenRes.status === 401 ? 401 : 502, data.error || 'tokenRefreshFailed');
@@ -266,10 +306,21 @@ async function handleAuth(request, env, fetchImpl, allowedOrigins = DEFAULT_ALLO
 
   if (pathname === '/auth/revoke') {
     const refreshToken = await unsealSessionToken(body && body.sessionToken, sealSecret, origin, Infinity, state.now);
-    if (refreshToken) {
-      await fetchImpl('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(refreshToken), {method: 'POST'}).catch(() => {});
+    if (!refreshToken) return privateJson(200, {ok: true, revoked: false});
+    let revokeRes;
+    try {
+      revokeRes = await fetchWithTimeout(fetchImpl, 'https://oauth2.googleapis.com/revoke', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: new URLSearchParams({token: refreshToken}).toString(),
+      }, timeoutMs);
+    } catch (err) {
+      return privateJsonError(err && err.isTimeout ? 504 : 502, err && err.isTimeout ? 'upstreamTimeout' : 'tokenRevokeFailed');
     }
-    return privateJson(200, {ok: true});
+    if (revokeRes && (revokeRes.ok || revokeRes.status === 400)) {
+      return privateJson(200, {ok: true, revoked: true});
+    }
+    return privateJsonError(502, 'tokenRevokeFailed');
   }
 
   return privateJsonError(404, 'unknownAuthEndpoint');
@@ -282,8 +333,8 @@ const privateJson = (status, data, extraHeaders = {}) => new Response(JSON.strin
   status,
   headers: {...BASE_CORS, 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders},
 });
-const jsonError = (status, reason) => new Response(JSON.stringify({error: reason}), {
-  status, headers: {...cors, 'Content-Type': 'application/json; charset=utf-8'},
+const jsonError = (status, reason, extraHeaders = {}) => new Response(JSON.stringify({error: reason}), {
+  status, headers: {...cors, 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders},
 });
 const MEDIA_CHUNK_BYTES = 8388608;
 export function boundedMediaRange(range, chunkBytes = MEDIA_CHUNK_BYTES) {
@@ -292,32 +343,37 @@ export function boundedMediaRange(range, chunkBytes = MEDIA_CHUNK_BYTES) {
   const start = BigInt(open[1]);
   return 'bytes=' + start + '-' + (start + BigInt(chunkBytes) - 1n);
 }
-// Files whose source answered with a usable length stream in parallel (LRU up to 10 files).
-let parallelOk = null;
-let parallelTotal = null;
-const parallelFiles = new Map();
-function rememberParallelFile(id, total) {
-  parallelOk = id;
-  parallelTotal = total;
-  if (parallelFiles.has(id)) parallelFiles.delete(id);
-  parallelFiles.set(id, total);
-  if (parallelFiles.size > 10) parallelFiles.delete(parallelFiles.keys().next().value);
+function createMediaState(now = Date.now, options = {}) {
+  return {
+    parallelOk: null,
+    parallelTotal: null,
+    parallelFiles: new Map(),
+    confirmUrlCache: new Map(),
+    rateLimits: new Map(),
+    rateLimitMax: Number(options.mediaRateLimitMax) > 0 ? Number(options.mediaRateLimitMax) : DEFAULT_MEDIA_RATE_LIMIT_MAX,
+    rateLimitWindowMs: Number(options.mediaRateLimitWindowMs) > 0 ? Number(options.mediaRateLimitWindowMs) : DEFAULT_MEDIA_RATE_LIMIT_WINDOW_MS,
+    now,
+  };
 }
-// Cache confirmed Google download URLs (with uuid) per file ID for 10 minutes (LRU up to 20 files)
-// so parallel sub-intervals and whole-file chunks skip the HTML confirmation round-trip.
-const confirmUrlCache = new Map();
-function getCachedConfirmUrl(id) {
-  const entry = confirmUrlCache.get(id);
+function rememberParallelFile(mediaState, id, total) {
+  mediaState.parallelOk = id;
+  mediaState.parallelTotal = total;
+  if (mediaState.parallelFiles.has(id)) mediaState.parallelFiles.delete(id);
+  mediaState.parallelFiles.set(id, total);
+  if (mediaState.parallelFiles.size > 10) mediaState.parallelFiles.delete(mediaState.parallelFiles.keys().next().value);
+}
+function getCachedConfirmUrl(mediaState, id) {
+  const entry = mediaState.confirmUrlCache.get(id);
   if (!entry) return null;
-  if (Date.now() - entry.at > 600000) { confirmUrlCache.delete(id); return null; }
+  if (mediaState.now() - entry.at > 600000) { mediaState.confirmUrlCache.delete(id); return null; }
   return entry.url;
 }
-function setCachedConfirmUrl(id, url) {
-  if (confirmUrlCache.has(id)) confirmUrlCache.delete(id);
-  confirmUrlCache.set(id, {url: url, at: Date.now()});
-  if (confirmUrlCache.size > 20) confirmUrlCache.delete(confirmUrlCache.keys().next().value);
+function setCachedConfirmUrl(mediaState, id, url) {
+  if (mediaState.confirmUrlCache.has(id)) mediaState.confirmUrlCache.delete(id);
+  mediaState.confirmUrlCache.set(id, {url: url, at: mediaState.now()});
+  if (mediaState.confirmUrlCache.size > 20) mediaState.confirmUrlCache.delete(mediaState.confirmUrlCache.keys().next().value);
 }
-async function fetchParallelChunk(id, start, end, signal, fetchImpl) {
+async function fetchParallelChunk(id, start, end, signal, fetchImpl, mediaState) {
   // Split one bounded interval into eight sub-intervals fetched in parallel
   // through the confirmation flow and stream them in order; returns
   // {res, servedRange} or null to fall back to a single connection.
@@ -330,7 +386,7 @@ async function fetchParallelChunk(id, start, end, signal, fetchImpl) {
     ranges.push([s, i === 7n ? end : s + part - 1n]);
   }
   const outcomes = await Promise.all(ranges.map(function (pair) {
-    return fetchMediaChunk(id, 'bytes=' + pair[0] + '-' + pair[1], signal, fetchImpl).catch(function () { return null; });
+    return fetchMediaChunk(id, 'bytes=' + pair[0] + '-' + pair[1], signal, fetchImpl, mediaState).catch(function () { return null; });
   }));
   for (let i = 0; i < outcomes.length; i++) {
     const outcome = outcomes[i];
@@ -404,7 +460,7 @@ async function readWarning(body) {
     }
   } finally { await reader.cancel().catch(() => {}); }
 }
-async function fetchMediaChunk(id, range, signal, fetchImpl) {
+async function fetchMediaChunk(id, range, signal, fetchImpl, mediaState) {
   // Walk Google's confirmation flow for one bounded interval. Returns
   // {res, servedRange} on success or {error, status?} on failure.
   let boundedRange = boundedMediaRange(range), rangeRetries = 0;
@@ -412,14 +468,14 @@ async function fetchMediaChunk(id, range, signal, fetchImpl) {
   if (boundedRange) headers.set('Range', boundedRange);
   const seen = new Set();
   const baseUrl = 'https://drive.usercontent.google.com/download?id=' + encodeURIComponent(id) + '&export=download&confirm=t';
-  let url = getCachedConfirmUrl(id) || baseUrl;
+  let url = getCachedConfirmUrl(mediaState, id) || baseUrl;
   for (let step = 0; step < 3; step++) {
     if (seen.has(url)) return {error: 'confirmationFailed'};
     seen.add(url);
     const res = await fetchImpl(url, {method: 'GET', headers, redirect: 'follow', signal});
     const type = res.headers.get('Content-Type') || '';
     if (!res.ok || /text\/html/i.test(type)) {
-      if (url !== baseUrl) confirmUrlCache.delete(id);
+      if (url !== baseUrl) mediaState.confirmUrlCache.delete(id);
       const warning = await readWarning(res.body);
       if (/downloadQuotaExceeded|too many users|quota exceeded/i.test(warning)) {
         if (boundedRange !== range && rangeRetries < 2 && !signal.aborted) {
@@ -427,7 +483,7 @@ async function fetchMediaChunk(id, range, signal, fetchImpl) {
           headers.set('Range', boundedRange);
           // Each smaller interval gets its own bounded confirmation sequence.
           seen.clear(); step = -1;
-          url = getCachedConfirmUrl(id) || baseUrl;
+          url = getCachedConfirmUrl(mediaState, id) || baseUrl;
           continue;
         }
         return {error: 'downloadQuotaExceeded', status: 403};
@@ -438,7 +494,7 @@ async function fetchMediaChunk(id, range, signal, fetchImpl) {
         if (url !== baseUrl && !seen.has(baseUrl)) { url = baseUrl; continue; }
         return {error: 'upstreamReturnedHtml'};
       }
-      setCachedConfirmUrl(id, next);
+      setCachedConfirmUrl(mediaState, id, next);
       url = next; continue;
     }
     if (!/^(video\/|audio\/|application\/octet-stream(?:;|$))/i.test(type)) {
@@ -449,7 +505,7 @@ async function fetchMediaChunk(id, range, signal, fetchImpl) {
   }
   return {error: 'confirmationFailed'};
 }
-async function createContinuousMediaResponse(id, firstResult, fileSize, signal, fetchImpl, useParallel, abortController) {
+async function createContinuousMediaResponse(id, firstResult, fileSize, signal, fetchImpl, useParallel, abortController, mediaState) {
   const first = firstResult.res;
   const firstRange = (first.headers.get('Content-Range') || '').match(/^bytes (\d+)-(\d+)\/(\d+)$/i);
   const served = (firstResult.servedRange || '').match(/^bytes=(\d+)-(\d+)$/);
@@ -460,20 +516,18 @@ async function createContinuousMediaResponse(id, firstResult, fileSize, signal, 
   let currentEnd = firstEnd;
   let reader = current.body ? current.body.getReader() : null;
   let nextStart = firstEnd + 1n;
-  // A deep pipeline keeps several chunks in flight so a slow or throttled
-  // upstream chunk is consumed from already-buffered data instead of stalling
-  // the player at the buffer edge.
-  const PIPELINE = 3;
+  // Cap upstream fan-out at 8 concurrent fetches (1 x 8 parallel, or 2 sequential).
+  const PIPELINE = useParallel ? 1 : 2;
   const queue = [];
   function fillQueue() {
     while (queue.length < PIPELINE && nextStart < total) {
       const offset = nextStart;
       const end = offset + BigInt(MEDIA_CHUNK_BYTES) - 1n < total - 1n ? offset + BigInt(MEDIA_CHUNK_BYTES) - 1n : total - 1n;
       nextStart = end + 1n;
-      queue.push({start: offset, end: end, promise: (useParallel ? fetchParallelChunk(id, offset, end, signal, fetchImpl) : Promise.resolve(null))
+      queue.push({start: offset, end: end, promise: (useParallel ? fetchParallelChunk(id, offset, end, signal, fetchImpl, mediaState) : Promise.resolve(null))
         .then(function (outcome) {
           if (outcome && outcome.res) return outcome;
-          return fetchMediaChunk(id, 'bytes=' + offset + '-', signal, fetchImpl);
+          return fetchMediaChunk(id, 'bytes=' + offset + '-', signal, fetchImpl, mediaState);
         }).catch(function () { return null; })});
     }
   }
@@ -535,30 +589,7 @@ function escapeHtml(str) {
 }
 
 function checkTelemetryRateLimit(request, state) {
-  const now = Date.now();
-  const windowMs = state.rateLimitWindowMs;
-  const maxRequests = state.rateLimitMax;
-  if (state.rateLimits.size > 500) {
-    for (const [key, entry] of state.rateLimits) {
-      if (now >= entry.resetAt) state.rateLimits.delete(key);
-    }
-    while (state.rateLimits.size > 500) {
-      state.rateLimits.delete(state.rateLimits.keys().next().value);
-    }
-  }
-  const clientKey = request.headers.get('CF-Connecting-IP')
-    || request.headers.get('Origin')
-    || 'anon';
-  let bucket = state.rateLimits.get(clientKey);
-  if (!bucket || now >= bucket.resetAt) {
-    bucket = {count: 0, resetAt: now + windowMs};
-    state.rateLimits.set(clientKey, bucket);
-  }
-  bucket.count += 1;
-  if (bucket.count > maxRequests) {
-    return Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
-  }
-  return 0;
+  return checkRateLimit(request, state, true);
 }
 
 function extractTelemetryToken(request) {
@@ -649,17 +680,19 @@ async function handleTelemetry(request, env, state) {
     }
     return privateJson(200, {ok: true, total: state.recentTelemetry.length, reports: state.recentTelemetry}, {'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'});
   }
-  return privateJsonError(405, 'methodNotAllowed');
+  return privateJsonError(405, 'methodNotAllowed', {'Allow': 'GET, POST, OPTIONS'});
 }
 
 export function createDriveWorker(fetchImpl = fetch, options = {}) {
+  const clock = typeof options.now === 'function' ? options.now : Date.now;
   const authState = {
     rateLimits: new Map(),
     rateLimitMax: Number(options.authRateLimitMax) > 0 ? Number(options.authRateLimitMax) : DEFAULT_AUTH_RATE_LIMIT_MAX,
     rateLimitWindowMs: Number(options.authRateLimitWindowMs) > 0 ? Number(options.authRateLimitWindowMs) : DEFAULT_AUTH_RATE_LIMIT_WINDOW_MS,
     maxBytes: Number(options.authMaxBytes) > 0 ? Number(options.authMaxBytes) : DEFAULT_AUTH_MAX_BYTES,
     sessionMaxAgeMs: Number(options.sessionMaxAgeMs) > 0 ? Number(options.sessionMaxAgeMs) : SESSION_MAX_AGE_MS,
-    now: typeof options.now === 'function' ? options.now : Date.now,
+    authTimeoutMs: Number(options.authTimeoutMs) > 0 ? Number(options.authTimeoutMs) : DEFAULT_AUTH_TIMEOUT_MS,
+    now: clock,
   };
   const telemetryState = {
     recentTelemetry: [],
@@ -667,7 +700,9 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
     rateLimitMax: Number(options.telemetryRateLimitMax) > 0 ? Number(options.telemetryRateLimitMax) : DEFAULT_TELEMETRY_RATE_LIMIT_MAX,
     rateLimitWindowMs: Number(options.telemetryRateLimitWindowMs) > 0 ? Number(options.telemetryRateLimitWindowMs) : DEFAULT_TELEMETRY_RATE_LIMIT_WINDOW_MS,
     maxBytes: Number(options.telemetryMaxBytes) > 0 ? Number(options.telemetryMaxBytes) : DEFAULT_TELEMETRY_MAX_BYTES,
+    now: clock,
   };
+  const mediaState = createMediaState(clock, options);
   const MAX_AHEAD_FILES = 16;
   const aheadByFile = new Map();
   function abortAheadFor(fileId) {
@@ -695,9 +730,11 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
       return handleTelemetry(request, env, telemetryState);
     }
     if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
-    if (!['GET', 'HEAD'].includes(request.method)) return jsonError(405, 'methodNotAllowed');
+    if (!['GET', 'HEAD'].includes(request.method)) return jsonError(405, 'methodNotAllowed', {'Allow': 'GET, HEAD, OPTIONS'});
     const id = url.searchParams.get('id');
     if (!id || !/^[\w-]{1,200}$/.test(id)) return jsonError(400, 'invalidFileId');
+    const mediaRetryAfter = checkRateLimit(request, mediaState, false);
+    if (mediaRetryAfter > 0) return jsonError(429, 'rateLimited', {'Retry-After': String(mediaRetryAfter)});
     const range = request.headers.get('Range');
     const abort = new AbortController();
     const cancel = () => abort.abort();
@@ -710,8 +747,8 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
       const sizeParam = url.searchParams.get('size');
       if (sizeParam && /^\d{1,20}$/.test(sizeParam)) {
         const hintedTotal = BigInt(sizeParam);
-        if (hintedTotal > BigInt(MEDIA_CHUNK_BYTES) && !parallelFiles.has(id)) {
-          rememberParallelFile(id, hintedTotal);
+        if (hintedTotal > BigInt(MEDIA_CHUNK_BYTES) && !mediaState.parallelFiles.has(id)) {
+          rememberParallelFile(mediaState, id, hintedTotal);
         }
       }
       // Check Cloudflare Edge Cache (caches.default) for bounded public chunks before hitting Google Drive.
@@ -744,20 +781,20 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
           abortAheadFor(id);
         }
       }
-      const canParallel = parallelOk === id || parallelFiles.has(id);
-      const knownTotal = parallelFiles.has(id) ? parallelFiles.get(id) : (parallelOk === id ? parallelTotal : null);
+      const canParallel = mediaState.parallelOk === id || mediaState.parallelFiles.has(id);
+      const knownTotal = mediaState.parallelFiles.has(id) ? mediaState.parallelFiles.get(id) : (mediaState.parallelOk === id ? mediaState.parallelTotal : null);
       const reachesKnownEnd = canParallel && knownTotal !== null && requestedBound && BigInt(requestedBound[2]) >= knownTotal;
       if (!result && request.method === 'GET' && requestedBound && boundedMediaRange(range) !== range && canParallel && !reachesKnownEnd) {
-        result = await fetchParallelChunk(id, BigInt(requestedBound[1]), BigInt(requestedBound[2]), abort.signal, fetchImpl);
+        result = await fetchParallelChunk(id, BigInt(requestedBound[1]), BigInt(requestedBound[2]), abort.signal, fetchImpl, mediaState);
       }
-      if (!result) result = await fetchMediaChunk(id, range, abort.signal, fetchImpl);
+      if (!result) result = await fetchMediaChunk(id, range, abort.signal, fetchImpl, mediaState);
       if (result.error) return jsonError(result.status || 502, result.error);
       const res = result.res, servedRange = result.servedRange;
       // A source that reports usable lengths can be fetched in parallel from
       // the next interval on; lengthless answers keep the single connection.
       if (res.status === 206 && res.headers.get('Content-Length')) {
         const totalMatch = (res.headers.get('Content-Range') || '').match(/^bytes \d+-\d+\/(\d+|\*)$/i);
-        rememberParallelFile(id, totalMatch && totalMatch[1] !== '*' ? BigInt(totalMatch[1]) : (parallelFiles.get(id) || null));
+        rememberParallelFile(mediaState, id, totalMatch && totalMatch[1] !== '*' ? BigInt(totalMatch[1]) : (mediaState.parallelFiles.get(id) || null));
       }
       // A capped request must return a partial 206, never a full-file 200.
       // A readable interval header must match the request; when Google hides
@@ -783,8 +820,8 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
         const total = BigInt(totalMatch[1]);
         const first = (res.headers.get('Content-Range') || '').match(/^bytes (\d+)-(\d+)\/(\d+)$/i);
         if (first && BigInt(first[1]) === BigInt(openEnded[1]) && BigInt(first[2]) < total) {
-          const continuousCanParallel = parallelOk === id || parallelFiles.has(id);
-          const continuous = await createContinuousMediaResponse(id, result, total, abort.signal, fetchImpl, continuousCanParallel, abort);
+          const continuousCanParallel = mediaState.parallelOk === id || mediaState.parallelFiles.has(id);
+          const continuous = await createContinuousMediaResponse(id, result, total, abort.signal, fetchImpl, continuousCanParallel, abort, mediaState);
           if (continuous) return continuous;
         }
       }
@@ -806,8 +843,8 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
           const controller = new AbortController();
           const entry = {id: id, start: nextStart, controller: controller, timer: null, promise: null};
           const nextEnd = nextStart + BigInt(MEDIA_CHUNK_BYTES) - 1n;
-          const activeParallel = parallelOk === id || parallelFiles.has(id);
-          const activeTotal = parallelFiles.has(id) ? parallelFiles.get(id) : (parallelOk === id ? parallelTotal : null);
+          const activeParallel = mediaState.parallelOk === id || mediaState.parallelFiles.has(id);
+          const activeTotal = mediaState.parallelFiles.has(id) ? mediaState.parallelFiles.get(id) : (mediaState.parallelOk === id ? mediaState.parallelTotal : null);
           const nextReachesEnd = activeTotal !== null && nextEnd >= activeTotal;
           aheadByFile.set(id, entry);
           entry.timer = setTimeout(function () {
@@ -817,8 +854,8 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
             }
           }, 60000);
           entry.promise = (activeParallel && !nextReachesEnd
-            ? fetchParallelChunk(id, nextStart, nextEnd, controller.signal, fetchImpl)
-            : fetchMediaChunk(id, 'bytes=' + nextStart + '-' + nextEnd, controller.signal, fetchImpl)
+            ? fetchParallelChunk(id, nextStart, nextEnd, controller.signal, fetchImpl, mediaState)
+            : fetchMediaChunk(id, 'bytes=' + nextStart + '-' + nextEnd, controller.signal, fetchImpl, mediaState)
           ).then(function (outcome) {
             if (entry.timer) clearTimeout(entry.timer);
             return outcome;
@@ -867,20 +904,42 @@ export function createDriveWorker(fetchImpl = fetch, options = {}) {
     }
   }
   return {async fetch(request, env, ctx) {
+    const startMs = Date.now();
+    const requestId = (typeof crypto !== 'undefined' && crypto && typeof crypto.randomUUID === 'function')
+      ? crypto.randomUUID()
+      : 'req-' + startMs.toString(36) + '-' + Math.random().toString(36).slice(2, 10);
     const origin = request.headers.get('Origin');
     const allowedOrigins = parseAllowedOrigins((env && env.ALLOWED_ORIGINS) || options.allowedOrigins);
     const url = new URL(request.url);
     const isAuthPath = AUTH_PATHS.has(url.pathname);
     const isTelemetryPath = url.pathname === '/telemetry';
+    const routeLabel = isAuthPath ? url.pathname : (isTelemetryPath ? '/telemetry' : '/media');
+    const finalize = (res) => {
+      const headers = new Headers(res.headers);
+      headers.set('X-Request-Id', requestId);
+      const out = new Response(res.body, {status: res.status, statusText: res.statusText, headers});
+      if (!options.quietLogs && (isAuthPath || out.status >= 400)) {
+        try {
+          console.log('[GDV-REQ]', JSON.stringify({
+            reqId: requestId,
+            route: routeLabel,
+            method: request.method,
+            status: out.status,
+            durationMs: Math.max(0, Date.now() - startMs),
+          }));
+        } catch (_) {}
+      }
+      return out;
+    };
     const requiresOrigin = isAuthPath || (isTelemetryPath && request.method !== 'GET');
     if (requiresOrigin ? (!origin || !isOriginAllowed(origin, allowedOrigins)) : (origin && !isOriginAllowed(origin, allowedOrigins))) {
-      return new Response(JSON.stringify({error: 'forbiddenOrigin'}), {
+      return finalize(new Response(JSON.stringify({error: 'forbiddenOrigin'}), {
         status: 403,
         headers: {...BASE_CORS, 'Vary': 'Origin', 'Content-Type': 'application/json; charset=utf-8'},
-      });
+      }));
     }
     const response = await handleRequest(request, env, ctx, allowedOrigins, origin || '');
-    return applyOriginCors(response, origin);
+    return finalize(applyOriginCors(response, origin));
   }};
 }
 export default createDriveWorker();

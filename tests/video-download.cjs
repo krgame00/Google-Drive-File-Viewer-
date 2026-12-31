@@ -162,7 +162,7 @@ test('worker fallback failure still reports the whole-file error card',async()=>
   let giveups=0;await ctx.loadVideoAsBlob('fileA',()=>giveups++);
   assert.deepEqual(played,[]);assert.equal(giveups,1);assert.match(el('vidLoadingText').textContent,/โหลดทั้งไฟล์ไม่สำเร็จ/);
 });
-test('the worker source loads with 4 MiB chunks across six connections',async()=>{
+test('the worker source loads with 4 MiB chunks across four connections',async()=>{
   const {ctx,played}=setup();ctx.fileMetaOf=()=>({size:20*1048576});const ranges=[];
   ctx.fetch=async(url,opts)=>{if(String(url).includes('googleapis'))return {ok:false,status:403,headers:{get:()=>null},body:{cancel:async()=>{}}};const m=opts.headers.Range.match(/^bytes=(\d+)-(\d+)$/);ranges.push(opts.headers.Range);return rangeResponse(Number(m[1]),Number(m[2]),20*1048576)};
   await ctx.loadVideoAsBlob('fileA');

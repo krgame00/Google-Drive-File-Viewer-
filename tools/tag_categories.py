@@ -375,7 +375,29 @@ def main() -> int:
     # Match the toolchain's shape: one-line array, `const XBEP_COLLECTION = [...];`
     # prefix already ends with the opening `[`, so json.dumps output starts at `{`.
     body = json.dumps(items, ensure_ascii=False)[1:]
-    DATA.write_text(prefix + body + ";\n", encoding="utf-8")
+    import os
+    shared_dir = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "shared"
+    if shared_dir.is_dir():
+        sys.path.insert(0, str(shared_dir))
+    try:
+        from collection_io import atomic_write_text
+    except ImportError:
+        def atomic_write_text(target, content, encoding="utf-8", validate_json=False):
+            dest = pathlib.Path(target)
+            tmp = dest.with_name(f"{dest.name}.tmp.{os.getpid()}")
+            try:
+                tmp.write_text(content, encoding=encoding)
+                if validate_json:
+                    json.loads(tmp.read_text(encoding=encoding))
+                tmp.replace(dest)
+            except Exception:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            return dest
+    atomic_write_text(DATA, prefix + body + ";\n", encoding="utf-8")
     print(f"\nwrote {DATA} ({len(items)} items)")
     return 0
 

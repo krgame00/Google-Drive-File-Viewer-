@@ -74,12 +74,12 @@ function createDevServer(rootDir) {
   return http.createServer((req, res) => {
     const result = resolveSafePath(rootDir, req.url);
     if (!result) {
-      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
       res.end('Bad Request');
       return;
     }
     if (result.forbidden) {
-      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
       res.end('Forbidden');
       return;
     }
@@ -87,12 +87,12 @@ function createDevServer(rootDir) {
     try {
       stat = fs.statSync(result.filePath);
     } catch (_) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
       res.end('Not Found');
       return;
     }
     if (!stat.isFile()) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
       res.end('Not Found');
       return;
     }
@@ -103,6 +103,7 @@ function createDevServer(rootDir) {
     const headers = {
       'Content-Type': contentType,
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
     };
     if (useGzip) {
       headers['Content-Encoding'] = 'gzip';
@@ -126,13 +127,31 @@ function createDevServer(rootDir) {
   });
 }
 
+function attachGracefulShutdown(server, proc = process, exit = code => proc.exit(code)) {
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const force = setTimeout(() => exit(0), 3000);
+    if (typeof force.unref === 'function') force.unref();
+    server.close(() => {
+      clearTimeout(force);
+      exit(0);
+    });
+  };
+  proc.on('SIGINT', shutdown);
+  proc.on('SIGTERM', shutdown);
+  return shutdown;
+}
+
 if (require.main === module) {
   const port = Number(process.argv[2]) || 8000;
   const rootDir = path.resolve(__dirname, '..');
   const server = createDevServer(rootDir);
+  attachGracefulShutdown(server);
   server.listen(port, '127.0.0.1', () => {
     console.log('Server running at http://127.0.0.1:' + port);
   });
 }
 
-module.exports = { MIME_TYPES, resolveSafePath, createDevServer };
+module.exports = { MIME_TYPES, resolveSafePath, createDevServer, attachGracefulShutdown };

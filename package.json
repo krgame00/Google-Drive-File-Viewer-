@@ -1,0 +1,24 @@
+{
+  "name": "google-drive-file-viewer",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Static Google Drive explorer, video/image viewer, Cloudflare media/auth Worker, and collection ETL tools.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node tools/dev_server.js 8000",
+    "health": "node tools/health_check.js",
+    "check": "node tools/collection_data.js check",
+    "test": "node --test tests/*.cjs"
+  },
+  "dependencies": {},
+  "devDependencies": {},
+  "externalAssets": {
+    "pdfjs-dist": {
+      "version": "4.10.38",
+      "cdn": "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.mjs",
+      "worker": "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.mjs"
+    }
+  }
+}

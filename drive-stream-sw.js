@@ -28,8 +28,21 @@ function boundedMediaRange(range, chunkBytes = MEDIA_CHUNK_BYTES) {
   const start = BigInt(open[1]);
   return 'bytes=' + start + '-' + (start + BigInt(chunkBytes) - 1n);
 }
-// One prefetched chunk for the next media request; lost if the worker restarts.
-let ahead = null;
+// Prefetched next chunk per file (LRU up to 8 files); lost if the worker restarts.
+const MAX_AHEAD_FILES = 8;
+const aheadByFile = new Map();
+function abortAheadFor(fileId) {
+  const entry = aheadByFile.get(fileId);
+  if (!entry) return;
+  aheadByFile.delete(fileId);
+  if (entry.guard) clearTimeout(entry.guard);
+  entry.controller.abort();
+  if (entry.promise) {
+    entry.promise.then(function (res) {
+      if (res && res.body) res.body.cancel().catch(function () {});
+    }).catch(function () {});
+  }
+}
 // Set by a page control message when the media element rejected a served
 // response that a plain token fetch proved fine — skip the head cache then.
 const HEAD_BYPASS_TTL_MS = 600000;
@@ -69,15 +82,16 @@ function rememberParallelFile(id, total) {
 }
 async function fetchParallelChunk(id, start, end, token, signal) {
   // Split one bounded interval into four sub-intervals fetched in parallel
-  // and stream them to the player in order; returns the composite 206
-  // Response, or null to fall back to a single connection.
-  const total = end - start + 1;
-  if (total < 4) return null;
-  const part = Math.floor(total / 4);
+  // using BigInt arithmetic so offsets above 2^53 stay exact.
+  const bStart = BigInt(start);
+  const bEnd = BigInt(end);
+  const total = bEnd - bStart + 1n;
+  if (total < 4n) return null;
+  const part = total / 4n;
   const ranges = [];
-  for (let i = 0; i < 4; i++) {
-    const s = start + i * part;
-    ranges.push([s, i === 3 ? end : s + part - 1]);
+  for (let i = 0n; i < 4n; i++) {
+    const s = bStart + i * part;
+    ranges.push([s, i === 3n ? bEnd : s + part - 1n]);
   }
   let responses;
   try {
@@ -91,24 +105,25 @@ async function fetchParallelChunk(id, start, end, token, signal) {
   for (let i = 0; i < responses.length; i++) {
     const res = responses[i];
     const actual = res.ok && res.status === 206 ? (res.headers.get('Content-Range') || '').match(/^bytes (\d+)-(\d+)\/(\d+|\*)$/i) : null;
-    const actualStart = actual ? Number(actual[1]) : -1;
-    const actualEnd = actual ? Number(actual[2]) : -1;
+    const actualStart = actual ? BigInt(actual[1]) : -1n;
+    const actualEnd = actual ? BigInt(actual[2]) : -1n;
     if (!actual || actualStart !== ranges[i][0] || actualEnd < actualStart || actualEnd > ranges[i][1] || (i < ranges.length - 1 && actualEnd !== ranges[i][1])) {
       for (const other of responses) if (other.body) other.body.cancel().catch(function () {});
       return null;
     }
   }
-  let delivered = 0, known = true, fileTotal = null;
+  let delivered = 0n, known = true, fileTotal = null;
   for (const res of responses) {
-    const length = Number(res.headers.get('Content-Length'));
-    if (Number.isFinite(length) && length >= 0) delivered += length; else known = false;
+    const lengthHeader = res.headers.get('Content-Length');
+    if (lengthHeader !== null && /^\d+$/.test(lengthHeader.trim())) delivered += BigInt(lengthHeader.trim());
+    else known = false;
     const headerTotal = (res.headers.get('Content-Range') || '').match(/^bytes \d+-\d+\/(\d+|\*)$/i);
-    if (headerTotal && headerTotal[1] !== '*') fileTotal = Number(headerTotal[1]);
+    if (headerTotal && headerTotal[1] !== '*') fileTotal = BigInt(headerTotal[1]);
   }
-  if (!known || delivered === 0) { for (const res of responses) if (res.body) res.body.cancel().catch(function () {}); return null; }
+  if (!known || delivered === 0n) { for (const res of responses) if (res.body) res.body.cancel().catch(function () {}); return null; }
   const type = responses[responses.length - 1].headers.get('Content-Type') || 'application/octet-stream';
-  const stop = start + delivered - 1;
-  const compositeRange = 'bytes ' + start + '-' + stop + '/' + (fileTotal !== null && fileTotal > stop ? fileTotal.toString() : '*');
+  const stop = bStart + delivered - 1n;
+  const compositeRange = 'bytes ' + bStart + '-' + stop + '/' + (fileTotal !== null && fileTotal > stop ? fileTotal.toString() : '*');
   const readers = responses.map(function (res) { return res.body.getReader(); });
   let index = 0;
   const stream = new ReadableStream({
@@ -208,42 +223,46 @@ async function trimHeads(cache) {
   } catch (_) {}
 }
 function serveHeadRange(head, requestedBound) {
-  const reqStart = Number(requestedBound[1]);
-  const reqEnd = Number(requestedBound[2]);
-  const headEnd = head.blob.size - 1;
+  const reqStart = BigInt(requestedBound[1]);
+  const reqEnd = BigInt(requestedBound[2]);
+  const headEnd = BigInt(head.blob.size - 1);
   if (reqEnd < reqStart || reqStart > headEnd) return null;
   const sliceEnd = reqEnd < headEnd ? reqEnd : headEnd;
-  const total = /^\d+$/.test(head.total) && Number(head.total) > sliceEnd ? head.total : '*';
+  const total = /^\d+$/.test(head.total) && BigInt(head.total) > sliceEnd ? head.total : '*';
   const type = head.type || 'video/mp4';
   const headers = new Headers({
     'Cache-Control': 'no-store', 'Content-Type': type,
     'Content-Range': 'bytes ' + reqStart + '-' + sliceEnd + '/' + total,
-    'Accept-Ranges': 'bytes', 'Content-Length': (sliceEnd - reqStart + 1).toString()
+    'Accept-Ranges': 'bytes', 'Content-Length': (sliceEnd - reqStart + 1n).toString()
   });
-  const body = head.blob.slice(reqStart, sliceEnd + 1, type);
+  const body = head.blob.slice(Number(reqStart), Number(sliceEnd + 1n), type);
   return {sliceEnd: sliceEnd.toString(), response: new Response(body, {status: 206, headers: headers})};
 }
 function scheduleAheadChunk(id, token, nextStart) {
-  if (ahead && (ahead.id !== id || ahead.start !== nextStart)) {
-    ahead.controller.abort();
-    ahead = null;
+  const bStart = BigInt(nextStart);
+  const existing = aheadByFile.get(id);
+  if (existing && existing.start !== bStart) abortAheadFor(id);
+  if (aheadByFile.has(id)) return;
+  if (aheadByFile.size >= MAX_AHEAD_FILES) {
+    abortAheadFor(aheadByFile.keys().next().value);
   }
-  if (ahead) return;
   const controller = new AbortController();
-  const entry = {id: id, start: nextStart, controller: controller};
-  const guard = setTimeout(function () { if (ahead === entry) { ahead = null; controller.abort(); } }, 120000);
-  const end = nextStart + MEDIA_CHUNK_BYTES - 1;
+  const entry = {id: id, start: bStart, controller: controller, guard: null, promise: null};
+  aheadByFile.set(id, entry);
+  entry.guard = setTimeout(function () {
+    if (aheadByFile.get(id) === entry) { aheadByFile.delete(id); controller.abort(); }
+  }, 120000);
+  const end = bStart + BigInt(MEDIA_CHUNK_BYTES) - 1n;
   const activeParallel = parallelOk === id || parallelFiles.has(id);
   const activeTotal = parallelFiles.has(id) ? parallelFiles.get(id) : (parallelOk === id ? parallelTotal : null);
   const nextReachesEnd = activeTotal !== null && end >= activeTotal;
   entry.promise = (activeParallel && !nextReachesEnd
-    ? fetchParallelChunk(id, nextStart, end, token, controller.signal)
+    ? fetchParallelChunk(id, bStart, end, token, controller.signal)
     : fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?alt=media', {
         method: 'GET', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal,
-        headers: new Headers({Authorization: 'Bearer ' + token, Range: 'bytes=' + nextStart + '-' + end})
+        headers: new Headers({Authorization: 'Bearer ' + token, Range: 'bytes=' + bStart + '-' + end})
       })
-  ).then(function (res) { clearTimeout(guard); return res; }, function () { clearTimeout(guard); return null; });
-  ahead = entry;
+  ).then(function (res) { clearTimeout(entry.guard); return res; }, function () { clearTimeout(entry.guard); return null; });
 }
 
 function requestToken(clients, id) {
@@ -317,21 +336,21 @@ async function streamFile(event, id, attempt) {
     const range = request.headers.get('Range');
     let boundedRange = boundedMediaRange(range);
     if (boundedRange) headers.set('Range', boundedRange);
-    // A chunk prefetched during the previous request may already cover this one.
+    // A chunk prefetched for this file during the previous request may already cover this one.
     let upstream = null;
     const requestedBound = /^bytes=(\d+)-(\d+)$/.exec(boundedRange || '');
-    if (request.method === 'GET' && ahead) {
-      if (ahead.id === id && requestedBound && ahead.start === Number(requestedBound[1])) {
-        const hit = ahead;
-        ahead = null;
+    const pendingAhead = aheadByFile.get(id);
+    if (request.method === 'GET' && pendingAhead) {
+      if (requestedBound && pendingAhead.start === BigInt(requestedBound[1])) {
+        aheadByFile.delete(id);
+        if (pendingAhead.guard) clearTimeout(pendingAhead.guard);
         try {
-          const cached = await hit.promise;
+          const cached = await pendingAhead.promise;
           if (cached && cached.ok) upstream = cached;
           else if (cached && cached.body) await cached.body.cancel();
         } catch (_) {}
       } else {
-        ahead.controller.abort();
-        ahead = null;
+        abortAheadFor(id);
       }
     }
     // Re-open or seek into the opening chunk: serve from the head cache and
@@ -341,9 +360,9 @@ async function streamFile(event, id, attempt) {
       if (head) {
         const served = serveHeadRange(head, requestedBound);
         if (served) {
-          const headEnd = Number(served.sliceEnd);
-          const headTotal = /^\d+$/.test(head.total) ? Number(head.total) : null;
-          if (!request.signal.aborted && (!headTotal || headEnd + 1 < headTotal)) scheduleAheadChunk(id, token, headEnd + 1);
+          const headEnd = BigInt(served.sliceEnd);
+          const headTotal = /^\d+$/.test(head.total) ? BigInt(head.total) : null;
+          if (!request.signal.aborted && (headTotal === null || headEnd + 1n < headTotal)) scheduleAheadChunk(id, token, headEnd + 1n);
           try { reporter.postMessage({type:'drive-stream-debug', path:'head-cache', status:served.response.status, range:served.response.headers.get('Content-Range'), length:served.response.headers.get('Content-Length'), headTotal:String(head.total), headBytes:String(head.blob ? head.blob.size : '')}); } catch (_) {}
           return served.response;
         }
@@ -352,10 +371,10 @@ async function streamFile(event, id, attempt) {
     }
     const canParallel = parallelOk === id || parallelFiles.has(id);
     const knownTotal = parallelFiles.has(id) ? parallelFiles.get(id) : (parallelOk === id ? parallelTotal : null);
-    const reachesKnownEnd = canParallel && knownTotal !== null && requestedBound && Number(requestedBound[2]) >= knownTotal;
+    const reachesKnownEnd = canParallel && knownTotal !== null && requestedBound && BigInt(requestedBound[2]) >= knownTotal;
     if (!upstream) {
       if (request.method === 'GET' && requestedBound && boundedRange !== range && canParallel && !reachesKnownEnd) {
-        upstream = await fetchParallelChunk(id, Number(requestedBound[1]), Number(requestedBound[2]), token, request.signal);
+        upstream = await fetchParallelChunk(id, BigInt(requestedBound[1]), BigInt(requestedBound[2]), token, request.signal);
       }
       if (!upstream) {
         for (let retry = 0; retry < 3; retry++) {
@@ -385,7 +404,7 @@ async function streamFile(event, id, attempt) {
     // the next interval on; lengthless answers keep the single connection.
     if (upstream && upstream.status === 206 && upstream.headers.get('Content-Length')) {
       const totalMatch = (upstream.headers.get('Content-Range') || '').match(/^bytes \d+-\d+\/(\d+|\*)$/i);
-      rememberParallelFile(id, totalMatch && totalMatch[1] !== '*' ? Number(totalMatch[1]) : (parallelFiles.get(id) || null));
+      rememberParallelFile(id, totalMatch && totalMatch[1] !== '*' ? BigInt(totalMatch[1]) : (parallelFiles.get(id) || null));
     }
     const type = upstream.headers.get('Content-Type') || '';
     if (!/^(video\/|audio\/|application\/octet-stream(?:;|$))/i.test(type)) {
@@ -398,9 +417,9 @@ async function streamFile(event, id, attempt) {
       // A 206 certifies the bounded interval; some responses hide Content-Range
       // from scripts (CORS exposure), so an unreadable header passes through.
       const rangeFailure = upstream.status !== 206 ? 'status' : !actual ? null
-        : Number(actual[1]) !== Number(requested[1]) ? 'start'
-        : Number(actual[2]) < Number(actual[1]) || Number(actual[2]) > Number(requested[2]) ? 'end'
-        : actual[3] !== '*' && Number(actual[3]) <= Number(actual[2]) ? 'total' : null;
+        : BigInt(actual[1]) !== BigInt(requested[1]) ? 'start'
+        : BigInt(actual[2]) < BigInt(actual[1]) || BigInt(actual[2]) > BigInt(requested[2]) ? 'end'
+        : actual[3] !== '*' && BigInt(actual[3]) <= BigInt(actual[2]) ? 'total' : null;
       if (rangeFailure) {
         if (upstream.body) await upstream.body.cancel();
         reporter.postMessage(GDVStreamProtocol.streamError({id, status: 502, reason: 'streamRangeUnsupported', attempt, rangeFailure, upstreamStatus: upstream.status}));
@@ -409,7 +428,7 @@ async function streamFile(event, id, attempt) {
     }
     // Persist the opening chunk while it streams: one tee branch keeps feeding
     // the player, the other drains into the head cache in the background.
-    if (request.method === 'GET' && headCtx && upstream.status === 206 && requestedBound && Number(requestedBound[1]) === 0 && upstream.body) {
+    if (request.method === 'GET' && headCtx && upstream.status === 206 && requestedBound && BigInt(requestedBound[1]) === 0n && upstream.body) {
       const branches = upstream.body.tee();
       const upstreamTotal = (upstream.headers.get('Content-Range') || '').match(/^bytes \d+-\d+\/(\d+|\*)$/i);
       const headType = upstream.headers.get('Content-Type') || '';
@@ -422,9 +441,9 @@ async function streamFile(event, id, attempt) {
     // prefetch; a failed one simply falls back to the normal fetch above.
     const servedBound = /^bytes=(\d+)-(\d+)$/.exec(boundedRange || '');
     const servedTotal = (upstream.headers.get('Content-Range') || '').match(/^bytes \d+-\d+\/(\d+|\*)$/i);
-    const atFileEnd = servedTotal && servedTotal[1] !== '*' && servedBound && Number(servedTotal[1]) <= Number(servedBound[2]) + 1;
+    const atFileEnd = servedTotal && servedTotal[1] !== '*' && servedBound && BigInt(servedTotal[1]) <= BigInt(servedBound[2]) + 1n;
     if (request.method === 'GET' && servedBound && boundedRange !== range && !atFileEnd && !request.signal.aborted) {
-      scheduleAheadChunk(id, token, Number(servedBound[2]) + 1);
+      scheduleAheadChunk(id, token, BigInt(servedBound[2]) + 1n);
     }
     const responseHeaders = new Headers({'Cache-Control': 'no-store', 'Content-Type': type});
     for (const name of ['Content-Length', 'Content-Range', 'Accept-Ranges']) {

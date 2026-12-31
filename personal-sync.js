@@ -3,6 +3,25 @@
 (function () {
   "use strict";
 
+  const SHARED_SYNC_LOCKS = new Map();
+  function withSharedSyncLock(lockName, fn) {
+    const runWithQueue = () => {
+      const prev = SHARED_SYNC_LOCKS.get(lockName) || Promise.resolve();
+      const next = prev.catch(() => {}).then(fn);
+      const tracked = next.then(() => {
+        if (SHARED_SYNC_LOCKS.get(lockName) === tracked) SHARED_SYNC_LOCKS.delete(lockName);
+      }, () => {
+        if (SHARED_SYNC_LOCKS.get(lockName) === tracked) SHARED_SYNC_LOCKS.delete(lockName);
+      });
+      SHARED_SYNC_LOCKS.set(lockName, tracked);
+      return next;
+    };
+    if (typeof navigator !== "undefined" && navigator && navigator.locks && typeof navigator.locks.request === "function") {
+      return navigator.locks.request(lockName, runWithQueue);
+    }
+    return runWithQueue();
+  }
+
   function createPersonalSync(deps) {
     const d = deps || {};
     const lsGet = d.lsGet || (k => { try { return localStorage.getItem(k); } catch (_) { return null; } });
@@ -15,6 +34,27 @@
     const attachPersonalButtons = d.attachPersonalButtons || (() => {});
     const refreshFolderCovers = d.refreshFolderCovers || (() => {});
     const saveVideoPos = d.saveVideoPos || (() => {});
+    const SYNC_TIMEOUT_MS = Number(d.syncTimeoutMs) > 0 ? Number(d.syncTimeoutMs) : 15000;
+    function syncFetch(url, opts = {}) {
+      if (opts && opts.signal) return fetch(url, opts);
+      if (typeof AbortController === "function" && typeof setTimeout === "function") {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), SYNC_TIMEOUT_MS);
+        return fetch(url, { ...opts, signal: controller.signal }).finally(() => clearTimeout(timer));
+      }
+      return fetch(url, opts);
+    }
+    function runWithSyncLock(fn) { return withSharedSyncLock("gdv-personal-sync", fn); }
+    function persistMergedPersonal(data) {
+      const pairs = [
+        ["gdv_favorites", data.favorites],
+        ["gdv_watched", data.watched],
+        ["gdv_continue", data.continueWatching],
+        ["gdv_watch_later", data.watchLater],
+        ["gdv_hide_covers", data.hideCovers]
+      ];
+      pairs.forEach(([key, value]) => { try { lsSet(key, JSON.stringify(value)); } catch (_) {} });
+    }
 
     function validatePersonalData(data) {
       if (!data || data.format !== "drive-viewer-personal" || data.version !== 1) throw new Error("รูปแบบไฟล์สำรองไม่รองรับ");
@@ -221,8 +261,9 @@
     async function personalSyncRemoteFileId() {
       if (personalSyncFileId) return personalSyncFileId;
       const token = getAccessToken();
-      const url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=" + encodeURIComponent("name='" + PERSONAL_SYNC_NAME + "' and trashed=false") + "&fields=files(id)&pageSize=5";
-      const res = await fetch(url, { headers: { Authorization: "Bearer " + token } });
+      const doFetch = typeof syncFetch === "function" ? syncFetch : fetch;
+      const url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=" + encodeURIComponent("name='" + PERSONAL_SYNC_NAME + "' and trashed=false") + "&fields=files(id,modifiedTime)&orderBy=modifiedTime%20desc&pageSize=10";
+      const res = await doFetch(url, { headers: { Authorization: "Bearer " + token } });
       if (!res.ok) throw new Error("syncListFailed:" + res.status);
       const data = await res.json();
       personalSyncFileId = (data.files && data.files[0] && data.files[0].id) || null;
@@ -231,7 +272,8 @@
     }
 
     async function createPersonalSyncFile(token) {
-      const create = await fetch("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder", {
+      const doFetch = typeof syncFetch === "function" ? syncFetch : fetch;
+      const create = await doFetch("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder", {
         method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
         body: JSON.stringify({ name: PERSONAL_SYNC_NAME, mimeType: "application/json", parents: ["appDataFolder"] })
       });
@@ -242,30 +284,56 @@
     }
 
     async function pushPersonalSync(force) {
-      if (!personalSyncEnabled() || personalSyncBusy) return;
-      const snapObj = personalSyncSnapshot();
-      const fingerprint = personalSyncFingerprint(snapObj);
-      if (!force && fingerprint === personalSyncLastPushed) return;
-      const payload = JSON.stringify(snapObj);
-      personalSyncBusy = true;
-      try {
-        const token = getAccessToken();
-        let fileId = await personalSyncRemoteFileId();
-        if (!fileId) fileId = await createPersonalSyncFile(token);
-        let upload = await fetch("https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(fileId) + "?uploadType=media", {
-          method: "PATCH", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: payload
-        });
-        if (upload.status === 404) {
-          personalSyncFileId = null; removeKey("gdv_sync_file_id");
-          fileId = await createPersonalSyncFile(token);
-          upload = await fetch("https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(fileId) + "?uploadType=media", {
+      if (!personalSyncEnabled()) return;
+      const doLock = typeof runWithSyncLock === "function" ? runWithSyncLock : (fn => fn());
+      const doFetch = typeof syncFetch === "function" ? syncFetch : fetch;
+      return doLock(async () => {
+        if (!personalSyncEnabled()) return;
+        let snapObj = personalSyncSnapshot();
+        let fingerprint = personalSyncFingerprint(snapObj);
+        if (!force && fingerprint === personalSyncLastPushed) return;
+        personalSyncBusy = true;
+        try {
+          const token = getAccessToken();
+          let fileId = await personalSyncRemoteFileId();
+          let createdNow = false;
+          if (!fileId) {
+            fileId = await createPersonalSyncFile(token);
+            createdNow = true;
+          }
+          if (!createdNow && fileId) {
+            const remoteRes = await doFetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media", { headers: { Authorization: "Bearer " + token } });
+            if (remoteRes.status === 404) {
+              personalSyncFileId = null; removeKey("gdv_sync_file_id");
+              fileId = await personalSyncRemoteFileId();
+              if (!fileId) { fileId = await createPersonalSyncFile(token); createdNow = true; }
+            } else if (remoteRes.ok && typeof remoteRes.json === "function") {
+              const remote = await remoteRes.json();
+              if (remote && remote.format === "gdv-personal-sync") {
+                const merged = mergePersonalSyncSnapshot(remote);
+                if (typeof persistMergedPersonal === "function") persistMergedPersonal(merged);
+                mergeRemoteDeleted(remote);
+                snapObj = personalSyncSnapshot();
+                fingerprint = personalSyncFingerprint(snapObj);
+              }
+            }
+          }
+          const payload = JSON.stringify(snapObj);
+          let upload = await doFetch("https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(fileId) + "?uploadType=media", {
             method: "PATCH", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: payload
           });
-        }
-        if (!upload.ok) throw new Error("syncPushFailed:" + upload.status);
-        personalSyncLastPushed = fingerprint; lsSet("gdv_sync_last_push", fingerprint);
-        lsSet("gdv_sync_last", String(Date.now())); personalSyncLastError = "";
-      } catch (err) { personalSyncLastError = (err && err.message) ? err.message : "push"; } finally { personalSyncBusy = false; renderPersonalSyncStatus(); }
+          if (upload.status === 404) {
+            personalSyncFileId = null; removeKey("gdv_sync_file_id");
+            fileId = await createPersonalSyncFile(token);
+            upload = await doFetch("https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(fileId) + "?uploadType=media", {
+              method: "PATCH", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: payload
+            });
+          }
+          if (!upload.ok) throw new Error("syncPushFailed:" + upload.status);
+          personalSyncLastPushed = fingerprint; lsSet("gdv_sync_last_push", fingerprint);
+          lsSet("gdv_sync_last", String(Date.now())); personalSyncLastError = "";
+        } catch (err) { personalSyncLastError = (err && err.message) ? err.message : "push"; } finally { personalSyncBusy = false; renderPersonalSyncStatus(); }
+      });
     }
 
     function schedulePersonalSyncPush() {
@@ -275,30 +343,35 @@
     }
 
     async function pullPersonalSync() {
-      if (!personalSyncEnabled() || personalSyncBusy) return;
-      personalSyncBusy = true;
-      try {
-        const token = getAccessToken();
-        let fileId = await personalSyncRemoteFileId();
-        if (!fileId) return;
-        let res = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media", { headers: { Authorization: "Bearer " + token } });
-        if (res.status === 404) {
-          personalSyncFileId = null; removeKey("gdv_sync_file_id");
-          fileId = await personalSyncRemoteFileId();
-          if (!fileId) { personalSyncLastError = ""; return; }
-          res = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media", { headers: { Authorization: "Bearer " + token } });
-        }
-        if (!res.ok) throw new Error("syncPullFailed:" + res.status);
-        const remote = await res.json();
-        if (!remote || remote.format !== "gdv-personal-sync") return;
-        const before = JSON.stringify(readPersonalData());
-        const merged = mergePersonalSyncSnapshot(remote);
-        applyPersonalData(merged);
-        mergeRemoteDeleted(remote);
-        renderPersonalLibrary();
-        if (JSON.stringify(readPersonalData()) !== before) schedulePersonalSyncPush();
-        lsSet("gdv_sync_last", String(Date.now())); personalSyncLastError = "";
-      } catch (err) { personalSyncLastError = (err && err.message) ? err.message : "pull"; } finally { personalSyncBusy = false; renderPersonalSyncStatus(); }
+      if (!personalSyncEnabled()) return;
+      const doLock = typeof runWithSyncLock === "function" ? runWithSyncLock : (fn => fn());
+      const doFetch = typeof syncFetch === "function" ? syncFetch : fetch;
+      return doLock(async () => {
+        if (!personalSyncEnabled()) return;
+        personalSyncBusy = true;
+        try {
+          const token = getAccessToken();
+          let fileId = await personalSyncRemoteFileId();
+          if (!fileId) return;
+          let res = await doFetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media", { headers: { Authorization: "Bearer " + token } });
+          if (res.status === 404) {
+            personalSyncFileId = null; removeKey("gdv_sync_file_id");
+            fileId = await personalSyncRemoteFileId();
+            if (!fileId) { personalSyncLastError = ""; return; }
+            res = await doFetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media", { headers: { Authorization: "Bearer " + token } });
+          }
+          if (!res.ok) throw new Error("syncPullFailed:" + res.status);
+          const remote = await res.json();
+          if (!remote || remote.format !== "gdv-personal-sync") return;
+          const before = JSON.stringify(readPersonalData());
+          const merged = mergePersonalSyncSnapshot(remote);
+          applyPersonalData(merged);
+          mergeRemoteDeleted(remote);
+          renderPersonalLibrary();
+          if (JSON.stringify(readPersonalData()) !== before) schedulePersonalSyncPush();
+          lsSet("gdv_sync_last", String(Date.now())); personalSyncLastError = "";
+        } catch (err) { personalSyncLastError = (err && err.message) ? err.message : "pull"; } finally { personalSyncBusy = false; renderPersonalSyncStatus(); }
+      });
     }
 
     function renderPersonalSyncStatus() {

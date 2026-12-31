@@ -132,8 +132,9 @@ def main() -> int:
         print("DRY RUN — no files written")
         return 0
 
-    CACHE.parent.mkdir(parents=True, exist_ok=True)
-    CACHE.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    sys.path.insert(0, str(ROOT / "scripts" / "shared"))
+    from collection_io import atomic_write_text
+    atomic_write_text(CACHE, json.dumps(cache, ensure_ascii=False), encoding="utf-8", validate_json=True)
     print(f"เขียน {CACHE}")
     return 0 if failed == 0 else 1
 

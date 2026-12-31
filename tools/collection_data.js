@@ -39,6 +39,17 @@ function isAnyAlive(c) {
   return !c.dead || (!!c.mega_url && !c.mega_dead) || !!c.od_url || !!c.mf_url;
 }
 
+function atomicWriteFileSync(filePath, content) {
+  const tmpPath = filePath + ".tmp." + process.pid;
+  try {
+    fs.writeFileSync(tmpPath, content, "utf8");
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_) {}
+    throw err;
+  }
+}
+
 function writeSplitFiles(source, arr) {
   const checkedMatch = source.match(/^const COLL_CHECKED_AT = [^;]+;/m);
   const checkedLine = checkedMatch ? checkedMatch[0] + "\n" : "";
@@ -55,8 +66,8 @@ function writeSplitFiles(source, arr) {
   const deadContent =
     "// Auto-generated dead items (lazy-loaded when #collShowDead is enabled)\n" +
     "window.XBEP_COLLECTION_DEAD = " + JSON.stringify(deadArr) + ";\n";
-  fs.writeFileSync(ALIVE_FILE, aliveContent, "utf8");
-  fs.writeFileSync(DEAD_FILE, deadContent, "utf8");
+  atomicWriteFileSync(ALIVE_FILE, aliveContent);
+  atomicWriteFileSync(DEAD_FILE, deadContent);
   return { aliveCount: aliveArr.length, deadCount: deadArr.length };
 }
 
@@ -68,7 +79,7 @@ function split() {
 
 function extract() {
   const { source, arr } = readDataSide();
-  fs.writeFileSync(JSON_FILE, JSON.stringify(arr, null, 2) + "\n", "utf8");
+  atomicWriteFileSync(JSON_FILE, JSON.stringify(arr, null, 2) + "\n");
   const res = writeSplitFiles(source, arr);
   console.log("extract: เขียน " + arr.length + " รายการ จาก collections-data.js -> collections_merged.json + split (" + res.aliveCount + "/" + res.deadCount + ")");
 }
@@ -86,7 +97,7 @@ function inject() {
     console.log("inject: ข้อมูลสองฝั่งตรงกันอยู่แล้ว ไม่เขียนทับ");
     return;
   }
-  fs.writeFileSync(DATA_FILE, next, "utf8");
+  atomicWriteFileSync(DATA_FILE, next);
   const res = writeSplitFiles(next, arr);
   console.log("inject: เขียน " + arr.length + " รายการ จาก collections_merged.json -> collections-data.js + split (" + res.aliveCount + "/" + res.deadCount + ")");
 }
@@ -133,12 +144,15 @@ function check() {
   console.log("check: สองฝั่งตรงกัน (" + allArr.length + " รายการ)");
 }
 
+module.exports = { atomicWriteFileSync, isAnyAlive };
 const cmd = process.argv[2];
-if (cmd === "extract") extract();
-else if (cmd === "inject") inject();
-else if (cmd === "split") split();
-else if (cmd === "check") check();
-else {
-  console.error("ใช้: node tools/collection_data.js extract|inject|split|check");
-  process.exit(1);
+if (require.main === module) {
+  if (cmd === "extract") extract();
+  else if (cmd === "inject") inject();
+  else if (cmd === "split") split();
+  else if (cmd === "check") check();
+  else {
+    console.error("ใช้: node tools/collection_data.js extract|inject|split|check");
+    process.exit(1);
+  }
 }

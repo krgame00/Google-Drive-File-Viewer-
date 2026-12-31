@@ -83,7 +83,8 @@ try:
         print(f"ERROR: collection_data.js check failed with code {r5.returncode}", file=sys.stderr)
         sys.exit(r5.returncode)
 except FileNotFoundError:
-    print("WARN: node not found — skipping tools/collection_data.js extract & check")
+    print("ERROR: node not found — refusing to commit stale collections-alive.js/collections-dead.js", file=sys.stderr)
+    sys.exit(1)
 
 # 5. Read collection summary
 s = DATA_FILE.read_text(encoding="utf-8")

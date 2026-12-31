@@ -446,13 +446,17 @@ test('OAuth /auth/exchange seals refresh_token with AES-GCM, /auth/refresh decry
   assert.equal(badRes.status, 401);
   assert.equal(calls.length, countBeforeTamper);
 
-  // 4. Revoke decrypts & revokes with Google
+  // 4. Revoke decrypts & revokes with Google via POST form body (RFC 7009) without query string token
   const revRes = await app.fetch(new Request('https://worker.test/auth/revoke', {
     method: 'POST', headers: authHeaders,
     body: JSON.stringify({sessionToken: exData.sessionToken}),
   }), env);
   assert.equal(revRes.status, 200);
-  assert.ok(calls.some(c => String(c.url).includes('/revoke?token=rt_secret_123')));
+  const revBody = await revRes.json();
+  assert.equal(revBody.ok, true);
+  assert.equal(revBody.revoked, true);
+  assert.equal(calls.some(c => String(c.url).includes('?token=')), false, 'refresh token must never appear in revoke URL query string');
+  assert.ok(calls.some(c => String(c.url) === 'https://oauth2.googleapis.com/revoke' && new URLSearchParams(c.body).get('token') === 'rt_secret_123'));
 
   // 5. Unconfigured Worker returns 503 authNotConfigured
   const unconfRes = await app.fetch(new Request('https://worker.test/auth/refresh', {
@@ -818,4 +822,141 @@ test('Worker /auth/status, PKCE codeVerifier, Origin AAD binding, sliding TTL, b
   assert.deepEqual(Object.keys(telData.reports[0].routes[0]).sort(), ['d', 'e', 't']);
   assert.equal(telData.reports[0].routes[0].e.length, 24);
   assert.equal(telData.reports[0].routes[0].d.length, 220);
+});
+
+test('worker isolates confirmUrlCache/parallelFiles per instance and honors injected clock', async () => {
+  const {createDriveWorker} = await worker;
+  let fakeNow = 1_700_000_000_000;
+  const leakId = 'isoConfirmFile001';
+  const w1 = createDriveWorker(async (url) => {
+    if (!String(url).includes('uuid=')) {
+      return new Response(form('https://drive.usercontent.google.com/download', leakId), {headers: {'Content-Type': 'text/html'}});
+    }
+    return new Response('abcd', {status: 206, headers: {'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-3/100', 'Content-Length': '4'}});
+  }, {now: () => fakeNow, cache: null, quietLogs: true});
+  const r1 = await w1.fetch(new Request('https://worker.test/?id=' + leakId, {headers: {Range: 'bytes=0-3'}}));
+  assert.equal(r1.status, 206);
+  await r1.arrayBuffer();
+
+  const w2Urls = [];
+  const w2 = createDriveWorker(async (url) => {
+    w2Urls.push(String(url));
+    return new Response('abcd', {status: 206, headers: {'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-3/100', 'Content-Length': '4'}});
+  }, {now: () => fakeNow, cache: null, quietLogs: true});
+  const r2 = await w2.fetch(new Request('https://worker.test/?id=' + leakId, {headers: {Range: 'bytes=0-3'}}));
+  assert.equal(r2.status, 206);
+  await r2.arrayBuffer();
+  assert.equal(w2Urls[0].includes('uuid='), false, 'second worker instance must not inherit confirmUrlCache from first');
+
+  const telApp = createDriveWorker(fetch, {now: () => fakeNow, telemetryRateLimitMax: 1, telemetryRateLimitWindowMs: 60000, quietLogs: true});
+  const postTel = () => telApp.fetch(new Request('https://worker.test/telemetry', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: 'https://krgame00.github.io', 'CF-Connecting-IP': '198.51.100.77'},
+    body: JSON.stringify({fileId: 't1', error: 'e1'}),
+  }), {});
+  assert.equal((await postTel()).status, 200);
+  assert.equal((await postTel()).status, 429);
+  fakeNow += 61000;
+  assert.equal((await postTel()).status, 200, 'telemetry rate limit must reset according to injected clock');
+});
+
+test('worker OAuth calls enforce AbortSignal timeouts and surface revoke failures cleanly', async () => {
+  const {createDriveWorker} = await worker;
+  const env = {GOOGLE_CLIENT_ID: 'cid-t', GOOGLE_CLIENT_SECRET: 'sec-t', SESSION_SECRET: 'sess-t'};
+  const origin = 'https://krgame00.github.io';
+  const signals = [];
+  let mode = 'normal';
+  const app = createDriveWorker(async (url, opts = {}) => {
+    signals.push({url: String(url), hasSignal: Boolean(opts.signal)});
+    if (mode === 'hang') {
+      return new Promise((_, reject) => {
+        opts.signal.addEventListener('abort', () => {
+          const e = new Error('aborted');
+          e.name = 'AbortError';
+          reject(e);
+        });
+      });
+    }
+    if (mode === 'revoke500' && String(url).includes('/revoke')) {
+      return new Response('err', {status: 500});
+    }
+    if (String(url).includes('/token')) {
+      return new Response(JSON.stringify({access_token: 'at-t', expires_in: 3600, refresh_token: 'rt-t'}), {
+        status: 200, headers: {'Content-Type': 'application/json'},
+      });
+    }
+    return new Response('', {status: 200});
+  }, {authTimeoutMs: 40, quietLogs: true});
+
+  const exRes = await app.fetch(new Request('https://worker.test/auth/exchange', {
+    method: 'POST', headers: {'Content-Type': 'application/json', Origin: origin, 'CF-Connecting-IP': '198.51.100.1'},
+    body: JSON.stringify({code: 'c-ok', redirectUri: 'postmessage'}),
+  }), env);
+  assert.equal(exRes.status, 200);
+  const {sessionToken} = await exRes.json();
+
+  mode = 'revoke500';
+  const revFail = await app.fetch(new Request('https://worker.test/auth/revoke', {
+    method: 'POST', headers: {'Content-Type': 'application/json', Origin: origin, 'CF-Connecting-IP': '198.51.100.2'},
+    body: JSON.stringify({sessionToken}),
+  }), env);
+  assert.equal(revFail.status, 502);
+  assert.equal((await revFail.json()).error, 'tokenRevokeFailed');
+
+  mode = 'hang';
+  const exTimeout = await app.fetch(new Request('https://worker.test/auth/exchange', {
+    method: 'POST', headers: {'Content-Type': 'application/json', Origin: origin, 'CF-Connecting-IP': '198.51.100.3'},
+    body: JSON.stringify({code: 'c-slow', redirectUri: 'postmessage'}),
+  }), env);
+  assert.equal(exTimeout.status, 504);
+  assert.equal((await exTimeout.json()).error, 'upstreamTimeout');
+  assert.ok(signals.every(s => s.hasSignal), 'every OAuth upstream call must attach AbortSignal');
+});
+
+test('worker returns Allow on 405, X-Request-Id everywhere, rate limits media proxy, and caps continuous fan-out', async () => {
+  const {createDriveWorker} = await worker;
+  const origin = 'https://krgame00.github.io';
+  const app = createDriveWorker(async () => new Response('abcd', {
+    status: 206, headers: {'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-3/100', 'Content-Length': '4'},
+  }), {mediaRateLimitMax: 2, mediaRateLimitWindowMs: 60000, quietLogs: true});
+
+  const checks = [
+    [new Request('https://worker.test/auth/status', {method: 'DELETE', headers: {Origin: origin}}), 'GET, OPTIONS'],
+    [new Request('https://worker.test/auth/exchange', {method: 'DELETE', headers: {Origin: origin}}), 'POST, OPTIONS'],
+    [new Request('https://worker.test/telemetry', {method: 'DELETE', headers: {Origin: origin}}), 'GET, POST, OPTIONS'],
+    [new Request('https://worker.test/?id=abc123', {method: 'DELETE', headers: {Origin: origin}}), 'GET, HEAD, OPTIONS'],
+  ];
+  for (const [req, allow] of checks) {
+    const res = await app.fetch(req, {});
+    assert.equal(res.status, 405);
+    assert.equal(res.headers.get('Allow'), allow);
+    assert.ok(res.headers.get('X-Request-Id'), '405 response must include X-Request-Id');
+  }
+
+  for (let i = 0; i < 2; i++) {
+    const r = await app.fetch(new Request('https://worker.test/?id=rlMedia' + i, {headers: {Origin: origin, Range: 'bytes=0-3', 'CF-Connecting-IP': '198.51.100.88'}}));
+    assert.equal(r.status, 206);
+    assert.ok(r.headers.get('X-Request-Id'));
+    await r.arrayBuffer();
+  }
+  const rlRes = await app.fetch(new Request('https://worker.test/?id=rlMedia2', {headers: {Origin: origin, Range: 'bytes=0-3', 'CF-Connecting-IP': '198.51.100.88'}}));
+  assert.equal(rlRes.status, 429);
+  assert.ok(Number(rlRes.headers.get('Retry-After')) >= 1);
+
+  let active = 0, peak = 0;
+  const totalSize = 80 * 1024 * 1024;
+  const fanApp = createDriveWorker(async (_url, opts = {}) => {
+    active++; if (active > peak) peak = active;
+    const m = /^bytes=(\d+)-(\d+)$/.exec(opts.headers.get('Range') || 'bytes=0-0');
+    const s = Number(m[1]), e = Number(m[2]), len = e - s + 1;
+    await new Promise(r => setTimeout(r, 10));
+    active--;
+    return new Response(new Uint8Array(Math.min(len, 16)), {
+      status: 206, headers: {'Content-Type': 'video/mp4', 'Content-Range': `bytes ${s}-${e}/${totalSize}`, 'Content-Length': String(len)},
+    });
+  }, {cache: null, quietLogs: true});
+  const fanRes = await fanApp.fetch(new Request(`https://worker.test/?id=capFan01&continuous=1&size=${totalSize}`, {headers: {Range: 'bytes=0-'}}));
+  assert.equal(fanRes.status, 206);
+  if (fanRes.body) await fanRes.body.cancel();
+  assert.ok(peak <= 8, 'continuous=1 peak concurrent upstream fetches must be <= 8, got ' + peak);
 });

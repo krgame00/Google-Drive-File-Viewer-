@@ -22,7 +22,7 @@ const TIMEOUTS = Object.freeze({
 });
 
 const WORKER_URL = 'https://google-drive-file-viewer.missnlpp9.workers.dev/';
-const EXPECTED_WORKER_REV = '2026-12-29-r5';
+const EXPECTED_WORKER_REV = '2026-12-31-r6';
 
 // Live scope: test stubs (deps) win, then module fallbacks, then globals.
 function createScope(deps, fallbacks) {
@@ -208,7 +208,7 @@ function createVideoBlobRunner(deps, fallbacks) {
     s.previewAspect = null; s.vidPlayer.playerAspect = null; s.applyVideoAspect();
     s.setVideoStatus('loading', 'กำลังโหลดทั้งไฟล์แทนการสตรีม (ใช้เน็ตตามขนาดไฟล์)…');
     s.renderVideoBlobProgress(0, 0);
-    const directUrl = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?alt=media' + (auth.mode === 'key' ? '&key=' + s.apiKey : '');
+    const directUrl = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?alt=media' + (auth.mode === 'key' ? '&key=' + encodeURIComponent(s.apiKey) : '');
     const directHeaders = auth.mode === 'bearer' ? { Authorization: 'Bearer ' + s.accessToken } : {};
     const directRoute = auth.mode === 'bearer' ? 'bearer' : 'key';
     const directBlocked = !!(s.routeCooldown && s.routeCooldown.blocked(id, s.accessToken ? 'signedin' : 'public', directRoute));

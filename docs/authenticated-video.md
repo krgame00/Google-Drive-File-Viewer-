@@ -5,7 +5,8 @@ intercepts only the same-origin `__drive_stream?id=...` endpoint and asks the
 requesting tab for its in-memory OAuth token via a private MessageChannel.
 The tab responds only while that file's modal is open and the token is valid.
 The worker sends Authorization and Range directly to the Google Drive media API.
-Neither credentials nor media are cached. Tokens never appear in media URLs.
+No credentials are cached. Tokens never appear in media URLs.
+Opening video chunks (without credentials) may be stored in `gdv-video-heads-v1` Cache Storage (`512 MiB` / `32` entries / 30d TTL) for instant reopen and seek; `drive-stream-sw.js` is the sole writer and sweeper, using `BigInt` range arithmetic and a per-file `aheadByFile` read-ahead map.
 The account stream sets `crossorigin="anonymous"` on the video before assigning
 its same-origin URL, allowing service-worker partial responses in CORS mode.
 The URL object is passed to the source loader so it can append the playback
@@ -15,7 +16,7 @@ Closing or switching a video invalidates pending setup; signing out closes it.
 
 This replaces the need to pass media credentials through the Cloudflare Worker.
 The public proxy (`/?id=...`) is available to signed-out playback and as a signed-in fallback. Only the file ID is sent to the media proxy route; OAuth tokens are sent only to Google.
-Separately, `cloudflare-drive-worker.mjs` (`2026-12-29-r5`) provides secret-gated (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`) OAuth session endpoints (`/auth/status`, `/auth/exchange`, `/auth/refresh`, `/auth/revoke`) that seal refresh tokens with Origin-bound AES-GCM (`additionalData`), enforce a 90-day sliding TTL, validate PKCE `codeVerifier`, cap request bodies at 4 KiB, apply per-isolate rate limiting, and enforce exact route/origin/redirect allowlists. When `/auth/status` reports `configured: true`, the browser automatically uses full-page redirect Authorization Code + PKCE (`S256`) for persistent sign-in across reloads and browsers (including Brave) and falls back cleanly to GIS token flow when unconfigured. Deploy the Worker revision separately and set Google Cloud Console's OAuth Consent Screen to **In production** (otherwise Google expires refresh tokens after 7 days).
+Separately, `cloudflare-drive-worker.mjs` (`2026-12-31-r6`) provides secret-gated (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`) OAuth session endpoints (`/auth/status`, `/auth/exchange`, `/auth/refresh`, `/auth/revoke`) that seal refresh tokens with Origin-bound AES-GCM (`additionalData`), enforce a 90-day sliding TTL, validate PKCE `codeVerifier`, cap request bodies at 4 KiB, enforce 10-second upstream timeouts, revoke tokens via POST body (RFC 7009), apply per-isolate rate limiting, and enforce exact route/origin/redirect allowlists. Access tokens stay in memory (with optional tab-scoped restore via `sessionStorage`), while sealed refresh tokens remain encrypted by the Worker. When `/auth/status` reports `configured: true`, the browser automatically uses full-page redirect Authorization Code + PKCE (`S256`) for persistent sign-in across reloads and browsers (including Brave) and falls back cleanly to GIS token flow when unconfigured. Deploy the Worker revision separately (`npx wrangler deploy`) and set Google Cloud Console's OAuth Consent Screen to **In production** (otherwise Google expires refresh tokens after 7 days).
 
 Deploy `index.html` and `drive-stream-sw.js` together in the same directory.
 GitHub Pages HTTPS is supported; opening index.html with file:// cannot use

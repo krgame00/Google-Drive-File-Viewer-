@@ -8,10 +8,15 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: daily-drive-check
+  cancel-in-progress: false
+
 jobs:
   drive-alive-check:
     permissions:
       contents: write
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

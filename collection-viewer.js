@@ -42,7 +42,17 @@
 
   // sort dates newest first by d.m.yy
 
-  function dateKey(d){ var m=(d||"").match(/(\d+)\.(\d+)\.(\d+)/); if(!m) return 0; return parseInt(m[3])*10000+parseInt(m[2])*100+parseInt(m[1]); }
+  function dateKey(d){
+    var m=(d||"").match(/(\d{1,2})\.(\d{1,2})\.(\d{2})/);
+    if(!m) return 0;
+    var day=parseInt(m[1],10), mon=parseInt(m[2],10), yy=parseInt(m[3],10);
+    if(mon<1||mon>12||day<1||day>31) return 0;
+    var beYear = yy < 40 ? 2600 + yy : 2500 + yy;
+    var ceYear = beYear - 543;
+    var dt = new Date(Date.UTC(ceYear, mon - 1, day));
+    if(dt.getUTCFullYear()!==ceYear||dt.getUTCMonth()!==mon-1||dt.getUTCDate()!==day) return 0;
+    return beYear*10000+mon*100+day;
+  }
 
   const allChip = {label:"ทั้งหมด", value:"all"};
   let dates = [];
@@ -116,8 +126,16 @@
     if(changed){ tagSave(); render(); }
     return changed;
   }
+  var tagPushInFlight=null;
+  function tagFetch(url, opts){
+    var init=opts||{};
+    if(!init.signal && typeof AbortSignal!=="undefined" && typeof AbortSignal.timeout==="function"){
+      init=Object.assign({}, init, {signal:AbortSignal.timeout(15000)});
+    }
+    return fetch(url, init);
+  }
   async function tagApiList(token){
-    var r=await fetch("https://www.googleapis.com/drive/v3/files?q="+encodeURIComponent("'appDataFolder' in parents and name='"+TAG_NAME+"' and trashed=false")+"&spaces=appDataFolder&fields=files(id,modifiedTime)",{headers:{Authorization:"Bearer "+token}});
+    var r=await tagFetch("https://www.googleapis.com/drive/v3/files?q="+encodeURIComponent("'appDataFolder' in parents and name='"+TAG_NAME+"' and trashed=false")+"&spaces=appDataFolder&fields=files(id,modifiedTime)&orderBy=modifiedTime%20desc&pageSize=10",{headers:{Authorization:"Bearer "+token}});
     if(!r.ok) throw new Error("list "+r.status);
     return r.json();
   }
@@ -129,7 +147,7 @@
       var token=appApi.accessToken, j=await tagApiList(token);
       if(j.files&&j.files.length){
         tagFileId=j.files[0].id; localStorage.setItem(TAG_FILE_LS,tagFileId);
-        var d=await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(tagFileId)+"?alt=media",{headers:{Authorization:"Bearer "+token}});
+        var d=await tagFetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(tagFileId)+"?alt=media",{headers:{Authorization:"Bearer "+token}});
         if(d.status===404){ clearTagFileId(); tagStatus("ยังไม่มีแท็กบน Drive"); }
         else if(d.ok){ var body=await d.json(); var ch=tagMerge(body.tags); tagStatus("ซิงก์แล้ว"+(ch?" (มีอัปเดต)":"")); tagPushMerged(token); }
         else tagStatus("ดึงไม่สำเร็จ (HTTP "+d.status+")");
@@ -137,26 +155,40 @@
     }catch(_){ tagStatus("ซิงก์ไม่สำเร็จ"); } finally { tagBusy=false; }
   }
   async function tagCreateFile(token){
-    var c=await fetch("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({name:TAG_NAME,parents:["appDataFolder"],mimeType:"application/json"})});
+    var c=await tagFetch("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({name:TAG_NAME,parents:["appDataFolder"],mimeType:"application/json"})});
     if(!c.ok) return null;
     var id=(await c.json()).id;
     tagFileId=id; localStorage.setItem(TAG_FILE_LS,tagFileId);
     return id;
   }
   async function tagPushMerged(token){
-    try{
-      var payload=JSON.stringify({version:1,tags:tagOverrides});
-      if(!tagFileId){
-        if(!(await tagCreateFile(token))) return false;
-      }
-      var u=await fetch("https://www.googleapis.com/upload/drive/v3/files/"+encodeURIComponent(tagFileId)+"?uploadType=media",{method:"PATCH",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:payload});
-      if(u&&u.status===404){
-        clearTagFileId();
-        if(!(await tagCreateFile(token))) return false;
-        u=await fetch("https://www.googleapis.com/upload/drive/v3/files/"+encodeURIComponent(tagFileId)+"?uploadType=media",{method:"PATCH",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:payload});
-      }
-      return !!(u&&u.ok);
-    }catch(_){ return false; }
+    var run=async function(){
+      try{
+        if(!tagFileId){
+          try{
+            var listed=await tagApiList(token);
+            if(listed && listed.files && listed.files.length){
+              tagFileId=listed.files[0].id; localStorage.setItem(TAG_FILE_LS,tagFileId);
+            }
+          }catch(_){}
+        }
+        if(!tagFileId){
+          if(!(await tagCreateFile(token))) return false;
+        }
+        var payload=JSON.stringify({version:1,tags:tagOverrides});
+        var u=await tagFetch("https://www.googleapis.com/upload/drive/v3/files/"+encodeURIComponent(tagFileId)+"?uploadType=media",{method:"PATCH",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:payload});
+        if(u&&u.status===404){
+          clearTagFileId();
+          if(!(await tagCreateFile(token))) return false;
+          u=await tagFetch("https://www.googleapis.com/upload/drive/v3/files/"+encodeURIComponent(tagFileId)+"?uploadType=media",{method:"PATCH",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:payload});
+        }
+        return !!(u&&u.ok);
+      }catch(_){ return false; }
+    };
+    if(tagPushInFlight){ await tagPushInFlight.catch(function(){}); }
+    var job=run();
+    tagPushInFlight=job;
+    try{ return await job; } finally { if(tagPushInFlight===job) tagPushInFlight=null; }
   }
   function tagSchedulePush(){
     if(!appApi.accessToken){ tagStatus("เก็บในเครื่อง (ยังไม่ sign-in)"); return; }
@@ -266,13 +298,17 @@
       });
     }
   }
-  setInterval(function(){
+  var tagPollTimer=setInterval(function(){
     try{
+      if(typeof document!=="undefined" && document.hidden) return;
       if(appApi.accessToken){
         if(appApi.accessToken!==tagLastToken){ tagLastToken=appApi.accessToken; tagPull(); }
       } else { clearTagFileId(); tagLastToken=null; }
     }catch(_){}
   },3000);
+  function stopTagPoll(){ if(tagPollTimer!==null){ clearInterval(tagPollTimer); tagPollTimer=null; } }
+  try{window.addEventListener("pagehide",stopTagPoll);}catch(_){}
+  try{window.addEventListener("beforeunload",stopTagPoll);}catch(_){}
   try{window.addEventListener("gdv-auth",function(){ if(appApi.accessToken) tagPull(); else { clearTagFileId(); tagLastToken=null; } });}catch(_){}
   try{if(appApi.accessToken) tagPull();}catch(_){}
   let collPage = parseInt(localStorage.getItem("gdv_coll_page")||"1",10) || 1;
@@ -592,7 +628,7 @@
       if(n<1024*1024*1024) return (n/1024/1024).toFixed(1)+" MB";
       return (n/1024/1024/1024).toFixed(1)+" GB";
     }
-    filtered.sort(function(a,b){if(sortMode==="name") return (a.drive_name||a.title||"").localeCompare(b.drive_name||b.title||"","th",{numeric:true});var td=sourceTier(b)-sourceTier(a);if(td && activeSource==="all") return td;if(sortMode==="quality"){var qd=qualityRank(b)-qualityRank(a);if(qd) return qd;}if(sortMode==="size-desc"||sortMode==="size-asc"){var szd=cmpSize(a,b,sortMode==="size-asc");if(szd) return szd;}var ad=dateKey(a.date),bd=dateKey(b.date);if(!ad || !bd) return ad ? -1 : bd ? 1 : 0;return sortMode==="oldest" ? ad-bd : bd-ad;});
+    filtered.sort(function(a,b){var idTie=function(){return String(a&&a.id||"").localeCompare(String(b&&b.id||""));};if(sortMode==="name"){var nd=(a.drive_name||a.title||"").localeCompare(b.drive_name||b.title||"","th",{numeric:true});return nd||idTie();}var td=sourceTier(b)-sourceTier(a);if(td && activeSource==="all") return td;if(sortMode==="quality"){var qd=qualityRank(b)-qualityRank(a);if(qd) return qd;}if(sortMode==="size-desc"||sortMode==="size-asc"){var szd=cmpSize(a,b,sortMode==="size-asc");if(szd) return szd;}var ad=dateKey(a.date),bd=dateKey(b.date);if(!ad || !bd) return ad ? -1 : bd ? 1 : idTie();var dd=sortMode==="oldest" ? ad-bd : bd-ad;return dd||idTie();});
     grid.innerHTML="";
 
     var totalDisplayCount = (typeof COLL_TOTAL_COUNT === "number") ? COLL_TOTAL_COUNT : XBEP_COLLECTION.length;

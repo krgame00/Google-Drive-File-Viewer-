@@ -78,7 +78,11 @@ def main():
 
     drive_res = check_drive(ids, api_key)
     out = ROOT / "reports/drive_alive_report.json"
-    out.write_text(json.dumps(drive_res, ensure_ascii=False, indent=2), encoding="utf-8")
+    shared_dir = ROOT / "scripts" / "shared"
+    if shared_dir.is_dir():
+        sys.path.insert(0, str(shared_dir))
+    from collection_io import atomic_write_text
+    atomic_write_text(out, json.dumps(drive_res, ensure_ascii=False, indent=2), encoding="utf-8", validate_json=True)
     alive = sum(1 for v in drive_res.values() if v.get("ok") and not v.get("trashed"))
     dead = len(drive_res) - alive
     print(f"\nDrive DONE alive {alive} dead {dead} saved {out}")

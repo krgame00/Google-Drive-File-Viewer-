@@ -237,7 +237,9 @@ def main() -> int:
         "item_count": len(result),
         "items": result,
     }
-    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    sys.path.insert(0, str(ROOT / "scripts" / "shared"))
+    from collection_io import atomic_write_text
+    atomic_write_text(out_path, json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8", validate_json=True)
     print(f"เขียน {out_path}")
     return 0
 

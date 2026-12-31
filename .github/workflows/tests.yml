@@ -30,5 +30,7 @@ jobs:
           python3 -B tests/test_patch_alive_sync.py
           python3 -B tests/test_ci_drive_check.py
           python3 -B tests/test_tag_content.py
+          python3 -B tests/test_backend_etl_hardening.py
+          python3 -B tools/reconcile_reports.py
       - name: Run PowerShell tests
         run: pwsh -NoProfile -File tests/project-settings.ps1
