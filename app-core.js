@@ -246,6 +246,10 @@
 
       }
 
+      function scrollBehaviorPref() {
+        return (typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ? "auto" : "smooth";
+      }
+
       function showLinkError(show) { linkError.classList.toggle("show", show); }
 
       function fileMetaOf(id) {
@@ -1294,7 +1298,7 @@
 
         s.focus();
 
-        s.scrollIntoView({ behavior: "smooth", block: "center" });
+        s.scrollIntoView({ behavior: scrollBehaviorPref(), block: "center" });
 
       });
 
@@ -1316,7 +1320,7 @@
 
           showToast("กรุณาตั้ง Client ID หรือ API Key ก่อน");
 
-          window.scrollTo({ top: 0, behavior: "smooth" });
+          window.scrollTo({ top: 0, behavior: scrollBehaviorPref() });
 
           return;
 
@@ -1479,6 +1483,7 @@
       }
 
       function applyHash(...args) {
+        if (typeof showLinkError === "function") showLinkError(false);
         const api = window.GDVExplorerApi && window.GDVExplorerApi.explorer;
         if (!api || typeof api.applyHash !== "function") return undefined;
         return api.applyHash(...args);

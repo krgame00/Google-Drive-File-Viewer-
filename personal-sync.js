@@ -387,7 +387,10 @@
       section.querySelector("details").open = settingsOpen;
       const items = section.querySelector(".later-items");
       if (!data.watchLater.length) {
-        items.textContent = "กด + ดูภายหลัง บนรูปหรือวิดีโอเพื่อเพิ่มรายการ";
+        const emptyMsg = document.createElement("p");
+        emptyMsg.className = "muted";
+        emptyMsg.textContent = "กด + ดูภายหลัง บนรูปหรือวิดีโอเพื่อเพิ่มรายการ";
+        items.appendChild(emptyMsg);
       } else {
         items.classList.add("resume-grid");
       }

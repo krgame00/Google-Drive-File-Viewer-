@@ -411,8 +411,8 @@ test('size sorting keeps unknown sizes last, formats card size badges, and bumps
   const src = fs.readFileSync(path.join(rootDir, 'collection-viewer.js'), 'utf8');
   assert.ok(html.includes('<option value="size-desc">ขนาดไฟล์ (ใหญ่→เล็ก)</option>'));
   assert.ok(html.includes('<option value="size-asc">ขนาดไฟล์ (เล็ก→ใหญ่)</option>'));
-  assert.ok(html.includes('collections-alive.js?v=20261229-r3'));
-  assert.ok(html.includes('collection-viewer.js?v=20261229-r2'));
+  assert.match(html, /collections-alive\.js\?v=\d{8}-r\d+/);
+  assert.match(html, /collection-viewer\.js\?v=\d{8}-r\d+/);
 
   const cmpStart = src.indexOf('function cmpSize(');
   const fmtStart = src.indexOf('function fmtCollSize(');

@@ -126,9 +126,20 @@
       }
     }
 
+    let lastDrawerFocus = null;
+    function drawerFocusable(container) {
+      if (!container || typeof container.querySelectorAll !== "function") return [];
+      return Array.from(container.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')).filter(function (el) {
+        if (el.hidden) return false;
+        if (el.closest && el.closest('details:not([open])') && (!el.matches || !el.matches('summary'))) return false;
+        return el.offsetParent !== null || (typeof el.getClientRects === "function" && el.getClientRects().length > 0);
+      });
+    }
+
     function openMyLibraryDrawer() {
       const backdrop = document.getElementById("myLibraryBackdrop");
       const drawer = document.getElementById("myLibraryDrawer");
+      lastDrawerFocus = document.activeElement || null;
       if (backdrop) backdrop.classList.add("show");
       if (drawer) {
         drawer.classList.add("show");
@@ -136,6 +147,9 @@
       }
       document.body.classList.add("drawer-open");
       updateMyLibraryBadge();
+      const closeBtn = document.getElementById("myLibraryClose");
+      const target = closeBtn || drawerFocusable(drawer)[0];
+      if (target && typeof target.focus === "function") target.focus();
     }
 
     function closeMyLibraryDrawer() {
@@ -147,6 +161,10 @@
         drawer.setAttribute("aria-hidden", "true");
       }
       document.body.classList.remove("drawer-open");
+      if (lastDrawerFocus && lastDrawerFocus.isConnected && typeof lastDrawerFocus.focus === "function") {
+        lastDrawerFocus.focus();
+      }
+      lastDrawerFocus = null;
     }
 
     function initMyLibraryDrawer() {
@@ -166,9 +184,28 @@
       const backdrop = document.getElementById("myLibraryBackdrop");
       if (backdrop) backdrop.addEventListener("click", closeMyLibraryDrawer);
       document.addEventListener("keydown", function (event) {
+        const dr = document.getElementById("myLibraryDrawer");
+        if (!dr || !dr.classList.contains("show")) return;
         if (event.key === "Escape") {
-          const dr = document.getElementById("myLibraryDrawer");
-          if (dr && dr.classList.contains("show")) closeMyLibraryDrawer();
+          closeMyLibraryDrawer();
+          return;
+        }
+        if (event.key === "Tab") {
+          const list = drawerFocusable(dr);
+          if (!list.length) { event.preventDefault(); return; }
+          const first = list[0];
+          const last = list[list.length - 1];
+          const cur = document.activeElement;
+          if (!dr.contains(cur)) {
+            event.preventDefault();
+            first.focus();
+          } else if (event.shiftKey && cur === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && cur === last) {
+            event.preventDefault();
+            first.focus();
+          }
         }
       }, true);
       updateMyLibraryBadge();

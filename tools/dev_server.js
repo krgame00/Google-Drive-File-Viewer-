@@ -5,6 +5,9 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const zlib = require('node:zlib');
+
+const COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.webmanifest', '.svg', '.txt', '.md']);
 
 const MIME_TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8',
@@ -95,10 +98,17 @@ function createDevServer(rootDir) {
     }
     const ext = path.extname(result.filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-    res.writeHead(200, {
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    const useGzip = req.method === 'GET' && COMPRESSIBLE_EXTS.has(ext) && /\bgzip\b/i.test(acceptEncoding);
+    const headers = {
       'Content-Type': contentType,
       'Cache-Control': 'no-store',
-    });
+    };
+    if (useGzip) {
+      headers['Content-Encoding'] = 'gzip';
+      headers['Vary'] = 'Accept-Encoding';
+    }
+    res.writeHead(200, headers);
     if (req.method === 'HEAD') {
       res.end();
       return;
@@ -108,7 +118,11 @@ function createDevServer(rootDir) {
       if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Internal Error');
     });
-    stream.pipe(res);
+    if (useGzip) {
+      stream.pipe(zlib.createGzip({ level: 6 })).pipe(res);
+    } else {
+      stream.pipe(res);
+    }
   });
 }
 

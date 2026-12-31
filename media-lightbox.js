@@ -49,11 +49,21 @@
     }
   }
 
+  let lastLightboxFocus = null;
+  function lightboxFocusable(container) {
+    if (!container || typeof container.querySelectorAll !== "function") return [];
+    return Array.from(container.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter(function (el) {
+      if (el.hidden) return false;
+      return el.offsetParent !== null || (typeof el.getClientRects === "function" && el.getClientRects().length > 0);
+    });
+  }
+
   function openLightbox(id, forceOriginal) {
     const doc = app.document || document;
     if (app.videoModal.classList.contains("show")) app.closeVideo();
     if (app.pdfInLightbox) closeLightbox();
     resetPdfViewer();
+    lastLightboxFocus = doc.activeElement || null;
     app.lbImg.style.display = "";
     app.lbImg.dataset.fid = id; // จำเป็น: media nav ใช้ชี้หา index
     // reset index ให้ตรงกับภาพที่เปิด (กัน nav ผิด)
@@ -62,6 +72,8 @@
     app.lightbox.classList.add("show");
     doc.body.style.overflow = "hidden";
     app.lightbox.setAttribute("aria-hidden", "false");
+    const lbCloseEl = doc.getElementById && doc.getElementById("lbClose");
+    if (lbCloseEl && typeof lbCloseEl.focus === "function") lbCloseEl.focus();
     app.lbImg.src = "";
     resetImageView();
     setImageControlsVisible(true);
@@ -154,6 +166,10 @@
       doc.exitFullscreen().catch(() => {});
     }
     app.lightbox.classList.remove("pseudo-fullscreen");
+    if (lastLightboxFocus && lastLightboxFocus.isConnected && typeof lastLightboxFocus.focus === "function") {
+      lastLightboxFocus.focus();
+    }
+    lastLightboxFocus = null;
   }
 
   function updateLbCount() {
@@ -780,6 +796,19 @@
     openDocument,
     fallbackDocIframe
   };
+
+  const lbDoc = app.document || (typeof document !== "undefined" ? document : null);
+  if (lbDoc && typeof lbDoc.addEventListener === "function") {
+    lbDoc.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Tab" || !app.lightbox || !app.lightbox.classList || !app.lightbox.classList.contains("show")) return;
+      const list = lightboxFocusable(app.lightbox);
+      if (!list.length) { ev.preventDefault(); return; }
+      const first = list[0], last = list[list.length - 1], cur = lbDoc.activeElement;
+      if (!app.lightbox.contains(cur)) { ev.preventDefault(); first.focus(); }
+      else if (ev.shiftKey && cur === first) { ev.preventDefault(); last.focus(); }
+      else if (!ev.shiftKey && cur === last) { ev.preventDefault(); first.focus(); }
+    }, true);
+  }
 
   // Keep the production browser script classic/no-bundler, while allowing Node
   // tests to require this module directly and inspect its public API.

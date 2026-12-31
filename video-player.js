@@ -585,13 +585,26 @@ function createVideoCenter(app) {
         if (typeof seekPreview !== 'undefined' && seekPreview) seekPreview.reset();
       }
 
+      let lastVideoFocus = null;
+      function videoModalFocusable(container) {
+        if (!container || typeof container.querySelectorAll !== "function") return [];
+        return Array.from(container.querySelectorAll('a[href], button:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')).filter(function (el) {
+          if (el.hidden) return false;
+          if (el.closest && el.closest('details:not([open])') && (!el.matches || !el.matches('summary'))) return false;
+          return el.offsetParent !== null || (typeof el.getClientRects === "function" && el.getClientRects().length > 0);
+        });
+      }
+
       function openVideo(id, name) {
         resetVideoTrace();
         streamWorkerEpoch++;
         traceVideoEvent('open', id + (name ? ' · ' + name : ''));
         hideNextUp();
         if (app.lightbox.classList.contains("show")) app.closeLightbox();
-        if (!app.videoModal.classList.contains("show")) mediaPreviousOverflow = app.document.body.style.overflow;
+        if (!app.videoModal.classList.contains("show")) {
+          mediaPreviousOverflow = app.document.body.style.overflow;
+          lastVideoFocus = app.document.activeElement || null;
+        }
         if (app.videoModal && app.videoModal.classList && app.videoModal.classList.remove) app.videoModal.classList.remove('minimized');
         const minBtn = typeof app.document !== 'undefined' && app.document.getElementById ? app.document.getElementById('vidMinimize') : null;
         if (minBtn) {
@@ -637,6 +650,8 @@ function createVideoCenter(app) {
               app.document.body.style.overflow = "hidden";
 
               app.videoModal.setAttribute("aria-hidden", "false");
+              const closeBtn = app.document.getElementById && app.document.getElementById('vidClose');
+              if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
 
               // เรียกคืนตำแหน่งที่เคยดูค้างไว้ (ถ้ามี)
 
@@ -1483,6 +1498,10 @@ function createVideoCenter(app) {
         app.videoModal.setAttribute("aria-hidden", "true");
         setVideoStatus('closed');
         renderContinueWatching();
+        if (typeof lastVideoFocus !== 'undefined' && lastVideoFocus && lastVideoFocus.isConnected && typeof lastVideoFocus.focus === 'function') {
+          lastVideoFocus.focus();
+        }
+        if (typeof lastVideoFocus !== 'undefined') lastVideoFocus = null;
 
       }
 
@@ -2122,6 +2141,23 @@ function createVideoCenter(app) {
     module.exports.createVideoPreviewLayout = createVideoPreviewLayout;
 
   } else {
+    if (typeof document !== "undefined" && document.addEventListener) {
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key !== "Tab") return;
+        const modal = appApi.videoModal || document.getElementById("videoModal");
+        if (!modal || !modal.classList || !modal.classList.contains("show") || modal.classList.contains("minimized")) return;
+        const list = Array.from(modal.querySelectorAll('a[href], button:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')).filter(function (el) {
+          if (el.hidden) return false;
+          if (el.closest && el.closest('details:not([open])') && (!el.matches || !el.matches('summary'))) return false;
+          return el.offsetParent !== null || (typeof el.getClientRects === "function" && el.getClientRects().length > 0);
+        });
+        if (!list.length) { ev.preventDefault(); return; }
+        const first = list[0], last = list[list.length - 1], cur = document.activeElement;
+        if (!modal.contains(cur)) { ev.preventDefault(); first.focus(); }
+        else if (ev.shiftKey && cur === first) { ev.preventDefault(); last.focus(); }
+        else if (!ev.shiftKey && cur === last) { ev.preventDefault(); first.focus(); }
+      }, true);
+    }
     video.internals.renderContinueWatching();
   }
 })();

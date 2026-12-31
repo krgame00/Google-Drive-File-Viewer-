@@ -55,8 +55,17 @@
     activeView = name;
     if (shell) shell.setAttribute("data-active-view", name);
     sections.forEach(function (s) {
-      s.btns.forEach(function (b) { b.classList.toggle("on", s.name === name); });
+      var isOn = s.name === name;
+      s.btns.forEach(function (b) {
+        b.classList.toggle("on", isOn);
+        if (isOn) { if (typeof b.setAttribute === "function") b.setAttribute("aria-current", "page"); }
+        else { if (typeof b.removeAttribute === "function") b.removeAttribute("aria-current"); }
+      });
     });
+    if (name === "browser") {
+      var linkErr = document.getElementById("linkError");
+      if (linkErr && linkErr.classList) linkErr.classList.remove("show");
+    }
     if (shouldScroll) window.scrollTo(0, 0);
   }
 
@@ -85,11 +94,15 @@
       collSearch.dispatchEvent(new Event("input", { bubbles: true }));
     });
     collSearch.addEventListener("input", syncTopFromColl);
-    // ปุ่มล้าง/ล้างตัวกรองของคลังตั้ง value ตรง ๆ โดยไม่ยิง input event → ซิงก์กระจกตาม
+    // ปุ่มล้าง/ล้างตัวกรองของคลังตั้ง value ตรง ๆ โดยไม่ยิง input event → รอให้ handler ของ collection-viewer ทำงานก่อนแล้วค่อยซิงก์กระจกตาม
+    var syncTopFromCollDeferred = function () {
+      if (typeof queueMicrotask === "function") queueMicrotask(syncTopFromColl);
+      else setTimeout(syncTopFromColl, 0);
+    };
     var collClear = document.getElementById("collSearchClear");
-    if (collClear) collClear.addEventListener("click", syncTopFromColl);
+    if (collClear) collClear.addEventListener("click", syncTopFromCollDeferred);
     var collExpandAll = document.getElementById("collExpandAll");
-    if (collExpandAll) collExpandAll.addEventListener("click", syncTopFromColl);
+    if (collExpandAll) collExpandAll.addEventListener("click", syncTopFromCollDeferred);
   }
 
   if (topSearch) {
@@ -157,7 +170,8 @@
     emptyBtn.addEventListener("click", function () {
       var input = document.getElementById("driveLink");
       if (input) {
-        input.scrollIntoView({ behavior: "smooth", block: "center" });
+        var scrollBehavior = (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ? "auto" : "smooth";
+        input.scrollIntoView({ behavior: scrollBehavior, block: "center" });
         input.focus();
       }
     });

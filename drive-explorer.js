@@ -1081,6 +1081,8 @@
         const setTimer = app.setTimeout || setTimeout;
         const clearTimer = app.clearTimeout || clearTimeout;
         saveFolderPosition();
+        const linkErrEl = doc && typeof doc.getElementById === "function" ? doc.getElementById("linkError") : null;
+        if (linkErrEl && linkErrEl.classList) linkErrEl.classList.remove("show");
         app.displayedFolderId = null;
         if ('visibleFiles' in app) app.visibleFiles = null;
         if (typeof activeLoadMoreObserver !== "undefined" && activeLoadMoreObserver) {
@@ -2280,6 +2282,8 @@
         const loc = app.location || (typeof location !== "undefined" ? location : null);
         const win = app.window || (typeof window !== "undefined" ? window : null);
         saveFolderPosition();
+        const linkErrEl = doc && typeof doc.getElementById === "function" ? doc.getElementById("linkError") : null;
+        if (linkErrEl && linkErrEl.classList) linkErrEl.classList.remove("show");
         app.displayedFolderId = null;
         if ('visibleFiles' in app) app.visibleFiles = null;
         if (activeLoadMoreObserver) {

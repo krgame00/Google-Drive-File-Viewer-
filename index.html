@@ -7,6 +7,12 @@
   <meta charset="UTF-8" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="สำรวจไฟล์ ดูรูป ดู PDF และสตรีมวิดีโอจาก Google Drive พร้อมคลังลิงก์และตัวกรองภาษาไทย" />
+  <link rel="canonical" href="https://krgame00.github.io/Google-Drive-File-Viewer-/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Google Drive File Viewer" />
+  <meta property="og:description" content="สำรวจไฟล์ ดูรูป ดู PDF และสตรีมวิดีโอจาก Google Drive พร้อมคลังลิงก์และตัวกรองภาษาไทย" />
+  <meta property="og:locale" content="th_TH" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://drive.google.com https://*.googleusercontent.com https://*.google.com https://*.gstatic.com; media-src 'self' blob: data: https://google-drive-file-viewer.missnlpp9.workers.dev https://drive.usercontent.google.com https://drive.google.com https://www.googleapis.com https://*.googleusercontent.com; connect-src 'self' blob: data: https://www.googleapis.com https://accounts.google.com https://google-drive-file-viewer.missnlpp9.workers.dev https://drive.usercontent.google.com https://drive.google.com https://*.googleusercontent.com https://cdn.jsdelivr.net; frame-src 'self' blob: https://drive.google.com https://docs.google.com https://accounts.google.com; worker-src 'self' blob: https://cdn.jsdelivr.net; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
 
   <title>Google Drive File Viewer</title>
@@ -41,11 +47,12 @@
 
 
 
-  <link rel="stylesheet" href="styles.css?v=20261226-r1" />
+  <link rel="stylesheet" href="styles.css?v=20261231-r1" />
 
 </head>
 
 <body>
+  <a class="skip-link" href="#pageMain">ข้ามไปเนื้อหาหลัก</a>
 
   <!-- ===== Page shell — rail ข้าง (redesign A · phase 1) ครอบเนื้อหาเดิมแบบ additive ===== -->
 
@@ -53,9 +60,9 @@
 
   <aside class="page-rail" id="pageRail" aria-label="เมนูหลักของหน้า">
 
-    <div class="rail-logo" id="railLogo" title="กลับหน้าหลัก" aria-label="GDFV หน้าหลัก">GDFV</div>
+    <button type="button" class="rail-logo" id="railLogo" title="กลับหน้าหลัก" aria-label="GDFV หน้าหลัก">GDFV</button>
 
-    <button type="button" class="rail-btn on" data-rail-section="home">
+    <button type="button" class="rail-btn on" data-rail-section="home" aria-current="page">
 
       <span class="rail-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" style="display:block;margin:0 auto" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span>
 
@@ -87,11 +94,11 @@
 
     </button>
 
-    <div class="rail-foot" title="Google Drive File Viewer">v20261226</div>
+    <div class="rail-foot" title="Google Drive File Viewer">v20261231</div>
 
   </aside>
 
-  <div class="page-main" id="pageMain">
+  <main class="page-main" id="pageMain">
 
   <div class="wrap">
 
@@ -99,6 +106,7 @@
 
           <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
 
+            <h1 class="sr-only">Google Drive File Viewer</h1>
             <div class="logo">
 
             <svg viewBox="0 0 87.3 78" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -235,7 +243,7 @@
     <div class="card cw-shelf-wrap" id="cwShelf" hidden></div>
 
     <!-- ===== แถวม้วนรายเดือน (redesign A · round A) — collection-viewer.js เรนเดอร์ · พับคลัง = ซ่อน ===== -->
-    <div class="home-shelves" id="homeShelves" hidden></div>
+    <div class="home-shelves" id="homeShelves"></div>
 
     <details class="card" id="videoCacheSettings">
       <summary>คลิปที่เก็บไว้ในเครื่อง</summary>
@@ -393,7 +401,7 @@
       <div id="collGrid" class="coll-grid"></div>
       <div id="collPagi" class="coll-pagi" style="display:none"></div>
 
-      <div id="collEmpty" style="display:none;text-align:center;padding:18px;color:var(--muted);font-size:.84rem">ไม่พบรายการที่ค้นหา</div>
+      <div id="collEmpty" role="status" aria-live="polite" style="display:none;text-align:center;padding:18px;color:var(--muted);font-size:.84rem">ไม่พบรายการที่ค้นหา</div>
 
     </div>
 
@@ -403,7 +411,7 @@
 
     <div class="card" id="browserCard">
 
-      <div class="drive-shortcuts" id="driveShortcuts" aria-label="ทางลัดสำรวจ Google Drive">
+      <nav class="drive-shortcuts" id="driveShortcuts" aria-label="ทางลัดสำรวจ Google Drive">
         <div class="drive-shortcuts-pills">
           <button type="button" class="drive-shortcut-btn" data-drive-root="__MY_DRIVE__" title="เปิดไดรฟ์ของฉัน (My Drive)">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
@@ -426,7 +434,7 @@
           <input type="search" id="globalDriveSearch" placeholder="ค้นหาไฟล์ทั้ง Google Drive…" aria-label="ค้นหาไฟล์ทั้ง Google Drive" autocomplete="off" />
           <button type="submit" class="btn-ghost btn-sm" id="globalDriveSearchBtn" title="ค้นหาทั้งไดรฟ์">ค้นหา</button>
         </form>
-      </div>
+      </nav>
 
       <div class="breadcrumb" id="breadcrumb"></div>
 
@@ -454,7 +462,7 @@
 
   <!-- ===== Lightbox ===== -->
 
-  <div class="lightbox" id="lightbox" aria-hidden="true">
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lbTitle" aria-hidden="true">
 
       <button type="button" class="lb-close lb-ui" id="lbClose" aria-label="ปิด">&times;</button>
       <button type="button" class="lb-fs lb-ui" id="lbFullscreen" aria-label="เต็มจอ" title="เต็มจอ (F)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
@@ -466,7 +474,7 @@
 
       <button type="button" class="lb-reset lb-ui" id="lbReset" title="คืนขนาดพอดีจอ (คีย์บอร์ด: R)">คืนขนาด</button>
 
-      <div class="pdf-controls lb-ui lb-pdf-controls" id="pdfControls" hidden aria-label="ควบคุมหน้า PDF">
+      <div class="pdf-controls lb-ui lb-pdf-controls" id="pdfControls" role="toolbar" hidden aria-label="ควบคุมหน้า PDF">
         <button type="button" class="btn-ghost btn-sm" id="pdfPrev" aria-label="หน้าก่อนหน้า">‹</button>
         <span class="pdf-page-count" id="pdfPageCount" aria-live="polite">1 / 1</span>
         <button type="button" class="btn-ghost btn-sm" id="pdfNext" aria-label="หน้าถัดไป">›</button>
@@ -481,7 +489,7 @@
 
       <img id="lbImg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="รูปภาพขยายเต็มจอ" />
 
-      <div id="pdfStage" hidden aria-label="หน้า PDF">
+      <div id="pdfStage" role="region" hidden aria-label="หน้า PDF">
         <div class="pdf-loading" id="pdfLoading" role="status" aria-live="polite"><div class="spinner"></div><span id="pdfLoadingText">กำลังโหลด PDF…</span></div>
         <canvas id="pdfCanvas" aria-label="หน้า PDF"></canvas>
       </div>
@@ -492,13 +500,13 @@
 
   <!-- ===== Video Modal ===== -->
 
-  <div class="video-modal" id="videoModal" aria-hidden="true">
+  <div class="video-modal" id="videoModal" role="dialog" aria-modal="true" aria-labelledby="vidTitle" aria-hidden="true">
 
     <div class="video-box">
 
       <div class="ratio">
 
-        <video id="vidPlayer" controls playsinline preload="auto"></video>
+        <video id="vidPlayer" controls controlsList="nofullscreen" playsinline preload="auto"></video>
 
         <iframe id="vidFrame" title="Video Player" allow="autoplay; encrypted-media; fullscreen" allowfullscreen style="display:none;"></iframe>
 
@@ -552,9 +560,8 @@
           <button type="button" class="chrome-btn" id="vidTagToggle" aria-label="สลับแท็กน้ำพุ่ง (คีย์ลัด T)" title="สลับแท็ก (T = สลับแท็ก · Shift+T = สลับแท็กแล้วไปคลิปถัดไป)" aria-pressed="false" hidden>💦</button>
           <button type="button" class="chrome-btn" id="vidMinimize" aria-label="ย่อเครื่องเล่นไว้มุมจอ" title="ย่อไว้มุมจอเพื่อเปิดดูหน้าเว็บต่อระหว่างดาวน์โหลดหรือเล่นวิดีโอ">🗗</button>
           <button type="button" class="chrome-btn" id="vidFullscreen" aria-label="สลับเต็มจอเครื่องเล่น" title="เต็มจอ" aria-pressed="false">⛶</button>
-          <button type="button" class="chrome-btn" id="vidAspectToggle" aria-label="สลับสัดส่วนแนวตั้งและแนวนอน" title="สลับสัดส่วนแนวตั้งและแนวนอน">⇅</button>
-          <button type="button" class="chrome-btn accent" id="vidQuickPreview" aria-label="สลับไปใช้พรีวิว Google" title="ใช้พรีวิว Google">G</button>
-          <button type="button" class="chrome-btn close" id="vidClose" aria-label="ปิด" title="ปิด">&times;</button>
+          <button type="button" class="chrome-btn" id="vidAspectToggle" aria-label="สลับสัดส่วนแนวตั้งและแนวนอน" title="สลับสัดส่วนแนวตั้งและแนวนอน (⇅)">⇅</button>
+          <button type="button" class="chrome-btn accent" id="vidQuickPreview" aria-label="สลับไปใช้พรีวิว Google" title="ใช้พรีวิว Google (G)">G</button>
         </div>
 
         <div class="title-overlay">
@@ -600,13 +607,14 @@
               </details>
             </div>
           </details>
+          <button type="button" class="chrome-btn close" id="vidClose" aria-label="ปิดเครื่องเล่น" title="ปิดเครื่องเล่น">&times;</button>
         </div>
 
     </div>
 
   </div>
 
-  </div><!-- /pageMain — จบเนื้อหาเดิมที่ครอบไว้ -->
+  </main><!-- /pageMain — จบเนื้อหาเดิมที่ครอบไว้ -->
 
   </div><!-- /pageShell -->
 
@@ -614,7 +622,7 @@
 
   <nav class="mobile-tabs" id="mobileTabs" aria-label="เมนูลัดด้านล่าง">
 
-    <button type="button" class="mt-btn on" data-rail-section="home">
+    <button type="button" class="mt-btn on" data-rail-section="home" aria-current="page">
 
       <span class="mt-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" style="display:block" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span>
 
@@ -694,7 +702,7 @@
 
   <!-- ===== Toast ===== -->
 
-  <div class="toast" id="toast">สำเร็จ!</div>
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <!-- ===== My Library Drawer ===== -->
   <div id="myLibraryBackdrop" class="drawer-backdrop" aria-hidden="true"></div>
@@ -714,22 +722,22 @@
 
   <script src="video-cache.js?v=20261102-r1" defer></script>
   <script src="stream-protocol.js?v=20261104-r1" defer></script>
-  <script src="nav-shell.js?v=20261226-r1" defer></script>
+  <script src="nav-shell.js?v=20261231-r1" defer></script>
   <script src="app-state.js?v=20261222-r1" defer></script>
-  <script src="personal-sync.js?v=20261226-r1" defer></script>
-  <script src="library-drawer.js?v=20261222-r1" defer></script>
-  <script src="app-core.js?v=20261226-r1" defer></script>
+  <script src="personal-sync.js?v=20261231-r1" defer></script>
+  <script src="library-drawer.js?v=20261231-r1" defer></script>
+  <script src="app-core.js?v=20261231-r1" defer></script>
   <script src="video-runners.js?v=20261229-r1" defer></script>
   <script src="video-codec.js?v=20261205-r3" defer></script>
   <script src="video-seek-preview.js?v=20261205-r3" defer></script>
   <script src="video-trace.js?v=20261205-r3" defer></script>
   <script src="video-library.js?v=20261226-r1" defer></script>
   <script src="video-preview-layout.js?v=20261205-r3" defer></script>
-  <script src="video-player.js?v=20261226-r1" defer></script>
-  <script src="drive-explorer.js?v=20261229-r1" defer></script>
-  <script src="media-lightbox.js?v=20261226-r1" defer></script>
+  <script src="video-player.js?v=20261231-r1" defer></script>
+  <script src="drive-explorer.js?v=20261231-r1" defer></script>
+  <script src="media-lightbox.js?v=20261231-r1" defer></script>
   <script src="collections-alive.js?v=20261231-r1" defer></script>
-  <script src="collection-viewer.js?v=20261229-r2" defer></script>
+  <script src="collection-viewer.js?v=20261231-r1" defer></script>
 
 </body>
 

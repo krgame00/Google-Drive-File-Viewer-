@@ -446,7 +446,11 @@
     });
   }
 
-  // Status banner — clickable source filter chips (Drive พร้อม / Mirror สำรอง / ย้าย-เสีย)
+  function scrollBehavior(){
+    return (typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ? "auto" : "smooth";
+  }
+
+  // Status banner — clickable source filter chips (Drive พร้อม / Mirror สำรอง / Drive เสีย)
   (function(){
     var el=document.getElementById("collMissing");
     if(!el) return;
@@ -457,11 +461,12 @@
     var mirrorOnly = XBEP_COLLECTION.filter(function(c){ return c.dead===true && sourceTier(c)===1; }).length;
     var playableCount = driveOk + mirrorOnly;
     var driveDead = (typeof COLL_DRIVE_DEAD_COUNT === "number") ? COLL_DRIVE_DEAD_COUNT : XBEP_COLLECTION.filter(function(c){ return c.dead===true; }).length;
+    var fullyDead = Math.max(0, totalCount - playableCount);
     el.innerHTML =
       '<button type="button" class="coll-stat-chip is-btn is-active" data-source-filter="all" aria-pressed="true">📦 เปิดได้ <b>' + playableCount + '</b> / ' + totalCount + '</button>' +
       '<button type="button" class="coll-stat-chip is-btn is-avail" data-source-filter="drive" aria-pressed="false">🟢 Drive พร้อม <b>' + driveOk + '</b></button>' +
-      (mirrorOnly ? '<button type="button" class="coll-stat-chip is-btn is-mirror" data-source-filter="mirror" aria-pressed="false">🔗 Mirror สำรอง <b>' + mirrorOnly + '</b></button>' : '') +
-      (driveDead ? '<button type="button" class="coll-stat-chip is-btn is-dead" data-source-filter="dead" aria-pressed="false">🔴 ย้าย/เสีย <b>' + driveDead + '</b></button>' : '');
+      (mirrorOnly ? '<button type="button" class="coll-stat-chip is-btn is-mirror" data-source-filter="mirror" aria-pressed="false">🔗 เฉพาะ Mirror <b>' + mirrorOnly + '</b></button>' : '') +
+      (driveDead ? '<button type="button" class="coll-stat-chip is-btn is-dead" data-source-filter="dead" aria-pressed="false">🔴 Drive เสีย <b>' + driveDead + '</b> (เสียถาวร ' + fullyDead + ')</button>' : '');
     el.style.display="flex";
     el.style.background="transparent";
     el.style.border="none";
@@ -620,10 +625,10 @@
       h+='<span class="coll-pagi-info">หน้า '+collPage+'/'+totalPages+' • '+filtered.length+' รายการ</span>';
       el.innerHTML=h;
       var prev=document.getElementById("cpPrev"), nxt=document.getElementById("cpNext");
-      if(prev) prev.addEventListener("click", function(){ if(collPage>1){ collPage--; localStorage.setItem("gdv_coll_page", String(collPage)); render(); document.getElementById("collectionsCard").scrollIntoView({behavior:"smooth", block:"start"}); }});
-      if(nxt) nxt.addEventListener("click", function(){ if(collPage<totalPages){ collPage++; localStorage.setItem("gdv_coll_page", String(collPage)); render(); document.getElementById("collectionsCard").scrollIntoView({behavior:"smooth", block:"start"}); }});
+      if(prev) prev.addEventListener("click", function(){ if(collPage>1){ collPage--; localStorage.setItem("gdv_coll_page", String(collPage)); render(); document.getElementById("collectionsCard").scrollIntoView({behavior:scrollBehavior(), block:"start"}); }});
+      if(nxt) nxt.addEventListener("click", function(){ if(collPage<totalPages){ collPage++; localStorage.setItem("gdv_coll_page", String(collPage)); render(); document.getElementById("collectionsCard").scrollIntoView({behavior:scrollBehavior(), block:"start"}); }});
       el.querySelectorAll("[data-p]").forEach(function(btn){
-        btn.addEventListener("click", function(){ var p=parseInt(btn.getAttribute("data-p"),10); if(p!==collPage){ collPage=p; localStorage.setItem("gdv_coll_page", String(collPage)); render(); document.getElementById("collectionsCard").scrollIntoView({behavior:"smooth", block:"start"});} });
+        btn.addEventListener("click", function(){ var p=parseInt(btn.getAttribute("data-p"),10); if(p!==collPage){ collPage=p; localStorage.setItem("gdv_coll_page", String(collPage)); render(); document.getElementById("collectionsCard").scrollIntoView({behavior:scrollBehavior(), block:"start"});} });
       });
     })();
     // render only paged
@@ -639,7 +644,7 @@
       var kindTxt = c.kind==="file" ? "FILE" : "FOLDER";
       var driveNameTxt = c.drive_name ? c.drive_name : (isDead ? "(ใช้ไม่ได้ตามผลตรวจที่บันทึกไว้)" : "");
       var deadBadge = '';
-      var noDateBadge = isNoDate ? ' <span class="coll-badge nodate">ชื่อไม่มีวันที่</span>' : '';
+      var noDateBadge = isNoDate ? ' <span class="coll-badge nodate">ชื่อ Drive ไม่มีวันที่</span>' : '';
       var approxBadge = c.approx ? ' <span class="coll-badge approx">ประมาณ</span>' : '';
       var soloBadge = effSq(c) ? ' <span class="coll-badge squirt">💦 น้ำพุ่ง</span>' : '';
 
@@ -826,7 +831,7 @@
     if(showNoDateEl) showNoDateEl.checked=true;
     if(showSoloSquirtEl) showSoloSquirtEl.checked=false;
     localStorage.setItem("gdv_coll_showDead","0");localStorage.setItem("gdv_coll_showNoDate","1");localStorage.setItem("gdv_coll_solo_squirt","0");
-    activeDate="all"; q=""; collPage=1; localStorage.setItem("gdv_coll_page","1"); if(searchEl) searchEl.value=""; if(clearBtn) clearBtn.style.display="none";
+    activeDate="all"; q=""; collPage=1; localStorage.setItem("gdv_coll_page","1"); if(searchEl){ searchEl.value=""; searchEl.dispatchEvent(new Event("input", {bubbles:true})); } if(clearBtn) clearBtn.style.display="none";
 
     localStorage.setItem("gdv_coll_date","all"); 
 
@@ -842,7 +847,7 @@
 
   renderChips(); renderQualityChips(); renderContentChips(); render();
 
-    document.getElementById("collectionsCard").scrollIntoView({behavior:"smooth", block:"start"});
+    document.getElementById("collectionsCard").scrollIntoView({behavior:scrollBehavior(), block:"start"});
 
   });
 
@@ -1191,7 +1196,7 @@
       if(!readyItems.length) return;
       html+='<div class="shelf-group">'+
         '<div class="shelf-head">'+
-          '<h3 class="shelf-month">'+recoEsc(g.label)+'</h3>'+
+          '<h2 class="shelf-month">'+recoEsc(g.label)+'</h2>'+
           '<span class="shelf-count">'+(g.alive===g.count ? "พร้อมครบ "+g.count : "พร้อม "+g.alive+"/"+g.count)+'</span>'+
           '<button type="button" class="shelf-all" data-shelf-all>ดูทั้งหมด ›</button>'+
         '</div>'+
